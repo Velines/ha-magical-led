@@ -1,0 +1,402 @@
+save_custom_animation:
+  name: Save custom animation
+  description: Save a custom animation definition in Home Assistant storage (no device write).
+  fields:
+    animation_name:
+      required: true
+      selector:
+        text:
+    frames:
+      required: true
+      description: 3D array frames[step][y][x] with RGB tuples or 0xRRGGBB.
+      selector:
+        object:
+    fps:
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 0.1
+          max: 30
+          step: 0.1
+          mode: box
+    wire_speed:
+      required: false
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: slider
+    transpose:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_x:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_y:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+delete_custom_animation:
+  name: Delete custom animation
+  description: Delete a saved custom animation from Home Assistant storage.
+  fields:
+    animation_name:
+      required: true
+      selector:
+        text:
+
+play_frames:
+  name: Play frames
+  description: Live-stream frames to device. Not persistent. Requires active BLE connection.
+  fields:
+    animation_name:
+      required: false
+      selector:
+        text:
+    frames:
+      required: false
+      selector:
+        object:
+    fps:
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 0.1
+          max: 30
+          step: 0.1
+    repeat:
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+    brightness:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+    transpose:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_x:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_y:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+play_animation:
+  name: Play animation (buffered)
+  description: Upload frames as temporary buffered animation on verified profiles.
+  fields:
+    animation_name:
+      required: false
+      selector:
+        text:
+    frames:
+      required: false
+      selector:
+        object:
+    wire_speed:
+      required: false
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+    brightness:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+    transpose:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_x:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_y:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+store_animation:
+  name: Store animation (persistent, destructive)
+  description: Persist frames to device custom slot. Requires overwrite=true and integration option enabled.
+  fields:
+    animation_name:
+      required: false
+      selector:
+        text:
+    frames:
+      required: false
+      selector:
+        object:
+    overwrite:
+      required: true
+      selector:
+        boolean:
+    wire_speed:
+      required: false
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+    brightness:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+    transpose:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_x:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_y:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+run_library_effect:
+  name: Run library effect
+  description: Run a py-magical-led library effect.
+  fields:
+    name:
+      required: true
+      selector:
+        select:
+          options:
+            - XMAS 01
+            - XMAS 02
+            - XMAS 01 static
+            - XMAS 02 static
+    direction:
+      required: false
+      default: right
+      selector:
+        select:
+          options: [right, left]
+    delivery:
+      required: false
+      default: auto
+      selector:
+        select:
+          options: [auto, live, buffered]
+    repeat:
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+    wire_speed:
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+    brightness:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+    transpose:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_x:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_y:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+store_library_effect:
+  name: Store library effect (persistent, destructive)
+  description: Persist a library effect to device custom slot. Requires overwrite=true and option enabled.
+  fields:
+    name:
+      required: true
+      selector:
+        select:
+          options:
+            - XMAS 01
+            - XMAS 02
+            - XMAS 01 static
+            - XMAS 02 static
+    overwrite:
+      required: true
+      selector:
+        boolean:
+    direction:
+      required: false
+      default: right
+      selector:
+        select:
+          options: [right, left]
+    wire_speed:
+      required: false
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+    brightness:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+    transpose:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_x:
+      required: false
+      default: false
+      selector:
+        boolean:
+    flip_y:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+refresh_device_info:
+  name: Refresh device info
+  description: Read device version, topology and storage capabilities.
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led
+
+connect:
+  name: Connect
+  description: Explicitly establish BLE connection to the device.
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led
+
+disconnect:
+  name: Disconnect
+  description: Explicitly disconnect BLE connection from the device.
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led
+
+turn_on:
+  name: Turn on
+  description: Explicitly send power-on command to the device.
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led
+
+turn_off:
+  name: Turn off
+  description: Explicitly send power-off command to the device.
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led
+
+resend_state:
+  name: Resend stored state
+  description: Re-send the current integration-stored state (power/color/brightness/effect/speed) to the device. Useful when device state is unknown or out of sync.
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led

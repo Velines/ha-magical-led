@@ -1,0 +1,20 @@
+{
+  "domain": "magical_led",
+  "name": "Magical LED",
+  "version": "0.1.0",
+  "documentation": "https://github.com/ha-magical-led/ha-magical-led",
+  "issue_tracker": "https://github.com/ha-magical-led/ha-magical-led/issues",
+  "codeowners": ["@Velines"],
+  "config_flow": true,
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "dependencies": ["bluetooth", "frontend", "http", "panel_custom"],
+  "bluetooth": [
+    {
+      "manufacturer_id": 21076,
+      "manufacturer_data_start": [0, 86]
+    }
+  ],
+  "requirements": ["py-magical-led[ble] @ git+https://github.com/Velines/py-magical-led.git@main"],
+  "loggers": ["magical_led"]
+}

@@ -1,0 +1,116 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Magical LED",
+        "description": "Choose how to add your Magical LED controller.",
+        "data": {
+          "action": "Setup method"
+        }
+      },
+      "scan": {
+        "title": "Select device",
+        "description": "Select a discovered Magical LED controller.",
+        "data": {
+          "address": "Device",
+          "name": "Name"
+        }
+      },
+      "manual": {
+        "title": "Manual setup",
+        "description": "Enter the Bluetooth address or CoreBluetooth UUID.",
+        "data": {
+          "address": "Address / UUID",
+          "name": "Name"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "Discovered Magical LED",
+        "description": "Add discovered device {name} ({address})?",
+        "data": {
+          "name": "Name"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the device. Make sure it is powered on and not connected to another app.",
+      "scan_failed": "Bluetooth scan failed. You can scan again or enter the address manually.",
+      "no_devices_found": "No compatible devices found. Make sure the device is powered on and in range, then scan again or enter the address manually."
+    },
+    "abort": {
+      "already_configured": "This device is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Magical LED options",
+        "description": "Persistent store overwrites the controller's single custom animation slot. Keep this disabled unless you explicitly want persistent device writes.",
+        "data": {
+          "allow_persistent_store": "Allow persistent device writes (destructive)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "light": {
+      "magical_led": {
+        "name": "Light"
+      }
+    }
+  },
+  "services": {
+    "turn_on": {
+      "name": "Turn on",
+      "description": "Explicitly send power-on command to the device."
+    },
+    "turn_off": {
+      "name": "Turn off",
+      "description": "Explicitly send power-off command to the device."
+    },
+    "resend_state": {
+      "name": "Resend stored state",
+      "description": "Re-send the current integration-stored state to the device."
+    },
+    "save_custom_animation": {
+      "name": "Save custom animation",
+      "description": "Save a custom animation definition in Home Assistant storage."
+    },
+    "delete_custom_animation": {
+      "name": "Delete custom animation",
+      "description": "Delete a saved custom animation definition from Home Assistant storage."
+    },
+    "play_frames": {
+      "name": "Play frames",
+      "description": "Live-stream frames to the device (not persistent)."
+    },
+    "play_animation": {
+      "name": "Play animation",
+      "description": "Upload frames as temporary buffered animation (verified profiles only)."
+    },
+    "store_animation": {
+      "name": "Store animation",
+      "description": "Persist frames to device custom slot. Destructive; requires overwrite=true and option enabled."
+    },
+    "run_library_effect": {
+      "name": "Run library effect",
+      "description": "Run a py-magical-led library effect."
+    },
+    "store_library_effect": {
+      "name": "Store library effect",
+      "description": "Persist a library effect to device custom slot. Destructive."
+    },
+    "refresh_device_info": {
+      "name": "Refresh device info",
+      "description": "Read device version, topology and storage capabilities."
+    },
+    "connect": {
+      "name": "Connect",
+      "description": "Explicitly establish BLE connection to the device."
+    },
+    "disconnect": {
+      "name": "Disconnect",
+      "description": "Explicitly disconnect BLE connection from the device."
+    }
+  }
+}
