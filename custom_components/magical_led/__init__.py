@@ -449,15 +449,25 @@ def _async_register_services(hass: HomeAssistant) -> None:
             ),
         )
     if not hass.services.has_service(DOMAIN, SERVICE_CONNECT):
-        hass.services.async_register(DOMAIN, SERVICE_CONNECT, handle_connect, schema=target_only_schema)
+        hass.services.async_register(
+            DOMAIN, SERVICE_CONNECT, handle_connect, schema=target_only_schema
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_DISCONNECT):
-        hass.services.async_register(DOMAIN, SERVICE_DISCONNECT, handle_disconnect, schema=target_only_schema)
+        hass.services.async_register(
+            DOMAIN, SERVICE_DISCONNECT, handle_disconnect, schema=target_only_schema
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_TURN_ON):
-        hass.services.async_register(DOMAIN, SERVICE_TURN_ON, handle_turn_on, schema=target_only_schema)
+        hass.services.async_register(
+            DOMAIN, SERVICE_TURN_ON, handle_turn_on, schema=target_only_schema
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_TURN_OFF):
-        hass.services.async_register(DOMAIN, SERVICE_TURN_OFF, handle_turn_off, schema=target_only_schema)
+        hass.services.async_register(
+            DOMAIN, SERVICE_TURN_OFF, handle_turn_off, schema=target_only_schema
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_RESEND_STATE):
-        hass.services.async_register(DOMAIN, SERVICE_RESEND_STATE, handle_resend_state, schema=target_only_schema)
+        hass.services.async_register(
+            DOMAIN, SERVICE_RESEND_STATE, handle_resend_state, schema=target_only_schema
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_SAVE_CUSTOM_ANIMATION):
         hass.services.async_register(
             DOMAIN,

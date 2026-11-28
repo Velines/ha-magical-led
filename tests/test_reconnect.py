@@ -56,6 +56,7 @@ async def test_unavailable_after_timeout_and_recovers_on_reconnect() -> None:
         "AA:BB:CC:DD:EE:FF",
         "Test LED",
         retry_interval=0.01,
+        offline_retry_interval=0.02,
         unavailable_timeout=0.05,
         manual_reconnect_delay=10.0,
     )

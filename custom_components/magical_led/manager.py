@@ -16,6 +16,7 @@ from magical_led.frames import FrameMapping
 from .const import (
     APP_EFFECTS,
     MANUAL_DISCONNECT_RECONNECT_DELAY,
+    RECONNECT_OFFLINE_RETRY_INTERVAL,
     RECONNECT_RETRY_INTERVAL,
     RECONNECT_UNAVAILABLE_TIMEOUT,
     get_library_effects,
@@ -93,6 +94,7 @@ class MagicalLedManager:
         name: str,
         *,
         retry_interval: float = RECONNECT_RETRY_INTERVAL,
+        offline_retry_interval: float = RECONNECT_OFFLINE_RETRY_INTERVAL,
         unavailable_timeout: float = RECONNECT_UNAVAILABLE_TIMEOUT,
         manual_reconnect_delay: float = MANUAL_DISCONNECT_RECONNECT_DELAY,
     ) -> None:
@@ -104,8 +106,10 @@ class MagicalLedManager:
         self._connect_lock = asyncio.Lock()
         self._client: Any = None
         self._strip: Strip | None = None
+        self._notify_stack: contextlib.AsyncExitStack | None = None
         self._listeners: list[callable] = []
         self._retry_interval = retry_interval
+        self._offline_retry_interval = offline_retry_interval
         self._unavailable_timeout = unavailable_timeout
         self._manual_reconnect_delay = manual_reconnect_delay
         self._reconnect_task: asyncio.Task | None = None
@@ -182,9 +186,29 @@ class MagicalLedManager:
         """Scan for compatible devices."""
         return await scan(timeout=timeout)
 
+    async def _close_notify_stack(self) -> None:
+        stack = self._notify_stack
+        self._notify_stack = None
+        if stack is not None:
+            with contextlib.suppress(Exception):
+                await stack.aclose()
+
+    def _on_notification(self, _raw: bytes, frame: bytes | None) -> None:
+        """Observe shared FFF0 notifications while connected."""
+        if frame is None or self.state is None:
+            return
+        with contextlib.suppress(Exception):
+            from magical_led import parse_power_notification
+
+            reported_power = parse_power_notification(frame)
+            if reported_power is not None and self.state.is_on != reported_power:
+                self.state.is_on = reported_power
+                self._notify()
+
     async def _drop_client(self) -> None:
         """Disconnect and clear the active BLE client without triggering reconnect."""
         async with self._connect_lock:
+            await self._close_notify_stack()
             client = self._client
             self._client = None
             self._strip = None
@@ -367,8 +391,15 @@ class MagicalLedManager:
                     self.state.available = False
                     self.state.last_operation = "disconnected: unavailable"
                     self._notify()
+            retry_delay = self._retry_interval
+            if (
+                self.state is not None
+                and not self.state.available
+                and self._offline_retry_interval > retry_delay
+            ):
+                retry_delay = self._offline_retry_interval
             try:
-                await asyncio.sleep(self._retry_interval)
+                await asyncio.sleep(retry_delay)
             except asyncio.CancelledError:
                 return
 
@@ -407,6 +438,7 @@ class MagicalLedManager:
                 return self._strip
 
             # Clean up stale client
+            await self._close_notify_stack()
             old_client = self._client
             self._client = None
             self._strip = None
@@ -472,6 +504,19 @@ class MagicalLedManager:
             self._cancel_task("_unavailable_task")
             self._cancel_task("_manual_reconnect_task")
             self._cancel_task("_reconnect_task")
+            if hasattr(strip, "notifications"):
+                stack = contextlib.AsyncExitStack()
+                try:
+                    await stack.enter_async_context(strip.notifications(self._on_notification))
+                    self._notify_stack = stack
+                except Exception as err:  # noqa: BLE001
+                    with contextlib.suppress(Exception):
+                        await stack.aclose()
+                    _LOGGER.debug(
+                        "Persistent FFF0 notification subscription skipped for %s: %s",
+                        self.address,
+                        err,
+                    )
             if hasattr(strip, "sync_clock"):
                 try:
                     await strip.sync_clock()

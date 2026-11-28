@@ -2,21 +2,24 @@
 
 Custom [Home Assistant](https://www.home-assistant.io/) integration for BLE LED controllers compatible with **py-magical-led** / Magical LED Android app protocol.
 
-> **Status:** initial implementation. Tested against the `py-magical-led` API shape; real hardware behavior depends on your controller/firmware/profile.
-
 ## Features
 
 - HACS-compatible custom component (`custom_components/magical_led`)
-- Graphical config flow: scan for devices or enter address/UUID manually
-- Bluetooth discovery support (when HA Bluetooth sees a compatible advertisement)
-- Light entity: power, brightness, RGB
-- Effect select: app effects (Off, Flashing, Hot Wheels, Meteor, Chase, Explosion) + library effects (XMAS 01-02, XMAS 01-02 static)
-- Speed number: raw device speed (0-255)
-- Animation wire speed number: buffered transfer speed (1-10)
-- Diagnostic sensors: firmware version, reported type, grid size, storage capability/support, last operation
-- Refresh device info button
-- Custom animation storage in Home Assistant (save/delete definitions)
-- Services for live frame playback, buffered animation playback, persistent store (guarded), and library effect run/store
+- Uses Home Assistant's built-in `bluetooth` integration (`bleak_retry_connector` + proxy support) with `BleakScanner` fallback
+- Graphical config flow: scan for devices or enter address/UUID manually, plus Bluetooth discovery
+- **Light entity** with power, brightness, RGB color, and native `LightEntityFeature.EFFECT` support
+- **Dynamic library effects** loaded from `py-magical-led` (`XMAS 01`, `XMAS 02`, `XMAS 01 static`, `XMAS 02 static`, plus any custom effects added to the library)
+- **Persist effect** toggle (`switch`): play the same effect temporarily (default) or store it persistently on the controller
+- **Continuous auto-reconnect**: retries every 15 s on connection loss, marks the device `unavailable` after 15 minutes (backing off to 60 s retries), and automatically re-sends the last stored state on reconnect (controlled by the **Resend state on reconnect** diagnostic switch, enabled by default)
+- **Temporary manual disconnect**: pressing **Disconnect (10 min)** disconnects cleanly and automatically reconnects after 10 minutes
+- **Automatic clock sync** on each BLE connect, plus **Sync clock** button & service
+- **Weekly on/off schedule** controls: native `time`, `switch`, and `select` entities, `Schedule` diagnostic sensor, and `magical_led.set_schedule` service
+- **Built-in controller presets**: `Controller animation` (`Animation 1..25`) and `Controller image` (`Image 1..25`)
+- **Mounting orientation & direction**: `flip_x`, `flip_y`, `transpose` in integration options + `Effect direction` (`right`/`left`) select
+- **Custom animation editor card** (`custom:magical-led-card`) with 2D pixel painting, local in-browser animation preview, PNG/GIF import, live/buffered playback, and guarded persistent store
+- **Saved animation** select entity synced with HA animation storage
+- **Auto-cancellation** of active live pixel streaming whenever a new command arrives
+- **Home Assistant diagnostics** download (`diagnostics.py`)
 - Optimistic state restore across HA restarts
 
 ## Installation (HACS)
@@ -34,84 +37,53 @@ Copy `custom_components/magical_led` into your Home Assistant `config/custom_com
 
 When adding the integration, you can:
 
-- **Scan for devices**: uses `magical_led.scan()` to list compatible BLE advertisements.
+- **Scan for devices**: checks Home Assistant's Bluetooth discoveries and falls back to `magical_led.scan()`.
 - **Enter address manually**: Bluetooth address (Linux/Windows) or CoreBluetooth UUID (macOS).
 
 ### Options
 
-- **Allow persistent device writes (destructive)**: disabled by default. Persistent store operations overwrite the controller's single custom animation slot. The service also requires `overwrite=true`.
+- **Allow persistent device writes (destructive)**: disabled by default for the `store_animation` / `store_library_effect` services (which also require `overwrite: true`).
+- **Mirror horizontally (`flip_x`)**, **Flip vertically (`flip_y`)**, **Swap X and Y axes (`transpose`)**: device-level mounting orientation applied automatically to library effects.
 
 ## Entities
 
-| Entity | Description |
-|---|---|
-| Light | Power, brightness, RGB color. Optimistic state. |
-| Select: Effect | App effects + XMAS 01-02 and static XMAS 01-02 library effects. |
-| Number: Speed | Raw 0-255 speed sent with effect/speed commands. |
-| Number: Animation wire speed | Raw 1-10 wire speed used by buffered/play/store services. |
-| Button: Refresh device info | Reads version/topology/storage capabilities. |
-| Sensor: Firmware version | Diagnostic. |
-| Sensor: Reported type | Diagnostic STYPE. |
-| Sensor: Grid size | Diagnostic WxH and pixel count. |
-| Sensor: Storage support | Diagnostic; attributes include capability flags. |
-| Sensor: Last operation | Diagnostic last command/error. |
+| Entity | Category | Description |
+|---|---|---|
+| Light | Primary | Power, brightness, RGB color, and native effect selector. |
+| Select: Effect | Primary | App effects + dynamically loaded `py-magical-led` library effects. |
+| Select: Saved animation | Primary | Play HA-saved custom animations (respects `Persist effect`). |
+| Select: Controller animation / image | Primary | Select built-in `ANIM 1..25` / `IMAG 1..25` presets. |
+| Number: Speed | Primary | Raw 0–255 speed for app effects. |
+| Number: Animation wire speed | Primary | UI 1–10 speed (1=slow, 10=fast) for buffered playback. |
+| Button: Turn on / Turn off / Resend stored state | Primary | Explicit power and state-resync actions. |
+| Switch: Persist effect | Config | Toggle temporary (off) vs. persistent (on) effect storage. |
+| Select: Effect direction | Config | `right` or `left` for library effects. |
+| Time: Schedule on / off time | Config | Controller weekly timer on/off time (`SCHD`). |
+| Switch: Schedule on / off enabled | Config | Enable/disable controller weekly on/off timer. |
+| Select: Schedule on / off days | Config | `Daily`, `Weekdays`, `Weekends`, individual weekdays, or custom. |
+| Switch: Resend state on reconnect | Diagnostic | Re-send last stored state after reconnecting (enabled by default). |
+| Button: Connect / Disconnect (10 min) | Diagnostic | Explicit BLE connect or 10-minute temporary disconnect. |
+| Button: Sync clock / Refresh device info | Diagnostic | Sync controller `TIME` or re-read version/topology/schedule. |
+| Binary sensor: Connected | Diagnostic | BLE connection status, RSSI, reconnect count, timestamps. |
+| Sensors (disabled by default) | Diagnostic | Firmware version (with SPI/OTA attrs), reported type, grid size, storage support, schedule, last operation, RSSI, reconnect count, last connected/disconnected. |
 
 ## Services
 
-### Save/delete custom animations in HA (no device write)
-
-`magical_led.save_custom_animation`
-
-```yaml
-service: magical_led.save_custom_animation
-data:
-  animation_name: my_anim
-  fps: 1
-  wire_speed: 10
-  frames:
-    - [[[255,0,0],[0,0,0]], [[0,255,0],[0,0,0]]] # example shape; use your device grid
-```
-
-`magical_led.delete_custom_animation` removes it from HA storage.
-
-### Live playback (not persistent)
-
-`magical_led.play_frames` - host-streamed live frames from Home Assistant. Accepts `frames` or `animation_name`.
-
-- `fps` controls live timing (service allows `0.1..30`). `fps: 0.1` means one update every 10 seconds.
-- FPS is a **best-effort ceiling**, not a guaranteed atomic frame rate; BLE/host timing can cause drift.
-- `play_frames` holds the device BLE command lock while running, so long/continuous playback can block other commands.
-- For static single-frame images, FPS has little practical effect.
-
-### Buffered playback (temporary, verified profiles)
-
-`magical_led.play_animation` - controller-managed temporary animation. No persistent save.
-
-- Uses `wire_speed` (1-10, controller/device timing), **not** `fps`.
-- Best for autonomous device playback on verified profiles; frame timing is device-side and not specified as exact seconds.
-
-### Persistent store (destructive, guarded)
-
-`magical_led.store_animation` and `magical_led.store_library_effect` require:
-
-1. Integration option **Allow persistent device writes (destructive)** enabled.
-2. Service call with `overwrite: true`.
-
-The controller protocol has one unaddressed custom slot and no inventory/backup. On verified profiles, saved speed may not be retained after power loss (firmware limitation observed by py-magical-led).
-
-### Library effects
-
-`magical_led.run_library_effect` runs `XMAS 01..02` and `XMAS 01..02 static` via `Strip.play_effect`.
-`magical_led.store_library_effect` persists a library effect via `Strip.store_effect`.
+- `magical_led.connect`, `magical_led.disconnect` (disconnects for 10 minutes), `magical_led.turn_on`, `magical_led.turn_off`, `magical_led.resend_state`
+- `magical_led.refresh_device_info`, `magical_led.sync_clock`, `magical_led.set_schedule`
+- `magical_led.save_custom_animation`, `magical_led.delete_custom_animation`
+- `magical_led.play_frames` (live, `fps: 0.1..30`, `repeat: null` for continuous; auto-cancelled on new commands)
+- `magical_led.play_animation` (temporary buffered, `wire_speed: 1..10`)
+- `magical_led.store_animation` (persistent, requires `overwrite: true` + option enabled)
+- `magical_led.run_library_effect` (optional `persist: true|false`, defaults to **Persist effect** switch)
+- `magical_led.store_library_effect` (persistent, requires `overwrite: true` + option enabled)
 
 ## Limitations / Safety
 
-- **No reliable device state readback**: state is optimistic and restored from HA state. External control (app/another client) can cause drift.
+- **No reliable color/effect readback**: state is optimistic and restored from HA state; external control (Android app) can cause drift.
 - **BLE single-connection**: commands are serialized per device; do not control the same device from another app simultaneously.
-- **Persistent writes are destructive**: one custom slot, no backup/readback inventory. Keep the option disabled unless needed.
-- **Verified profile checks**: py-magical-led refuses unsafe storage/buffered operations on unverified profiles.
-- **Write completion != visual acceptance**: commands may complete at transport level but render differently; failed/cancelled sequences may leave partial state.
-- **Animation capacity**: depends on device format; oversized payloads are rejected before content writes.
+- **Persistent writes are destructive**: the controller has one custom slot and no backup/readback inventory. On verified profiles, saved speed is not retained after power loss (firmware limitation).
+- **Verified profile checks**: `py-magical-led` refuses unsafe buffered/persistent operations on unverified firmware profiles.
 - **Photosensitive warning**: effects/animations can flash.
 
 ## Development

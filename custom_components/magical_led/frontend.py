@@ -36,7 +36,9 @@ async def _async_register_lovelace_resource(hass: HomeAssistant) -> None:
         if url == CARD_URL or url.startswith(CARD_URL + "?"):
             if url != CARD_URL_VERSIONED:
                 with contextlib.suppress(Exception):
-                    await resources.async_update_item(item["id"], {"res_type": "module", "url": CARD_URL_VERSIONED})
+                    await resources.async_update_item(
+                        item["id"], {"res_type": "module", "url": CARD_URL_VERSIONED}
+                    )
             return
     with contextlib.suppress(Exception):
         await resources.async_create_item({"res_type": "module", "url": CARD_URL_VERSIONED})
