@@ -34,6 +34,97 @@ class MagicalLedCard extends HTMLElement {
     // wireSpeed is UI value: 1=slowest, 10=fastest. Buffered only.
     this._state = { name: "", width: 20, height: 26, frames: [], frameIndex: 0, color: "#ff0000", brush: "paint", fps: 1, wireSpeed: 1, status: "" };
     this._painting = false;
+    this._previewTimer = null;
+  }
+
+  disconnectedCallback() {
+    this._stopPreview(false);
+  }
+
+  _stopPreview(render = true) {
+    if (this._previewTimer) {
+      clearInterval(this._previewTimer);
+      this._previewTimer = null;
+      if (render) this._render();
+    }
+  }
+
+  _togglePreview() {
+    if (this._previewTimer) {
+      this._stopPreview(true);
+      return;
+    }
+    if (this._state.frames.length <= 1) {
+      this._state.status = "Add at least 2 frames to preview animation";
+      this._render();
+      return;
+    }
+    const fps = Math.max(0.1, Math.min(30, Number(this._state.fps) || 1));
+    this._previewTimer = setInterval(() => {
+      this._state.frameIndex = (this._state.frameIndex + 1) % this._state.frames.length;
+      this._render();
+    }, Math.round(1000 / fps));
+    this._render();
+  }
+
+  _imageDataToFrame(imgData, w, h) {
+    const out = [];
+    const d = imgData.data;
+    for (let y = 0; y < h; y++) {
+      const row = [];
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        row.push([d[idx], d[idx + 1], d[idx + 2]]);
+      }
+      out.push(row);
+    }
+    return out;
+  }
+
+  async _importImage(file) {
+    if (!file) return;
+    this._stopPreview(false);
+    const w = this._state.width, h = this._state.height;
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = false;
+    try {
+      const frames = [];
+      if (typeof ImageDecoder !== "undefined" && file.type) {
+        try {
+          const supported = await ImageDecoder.isTypeSupported(file.type);
+          if (supported) {
+            const buf = await file.arrayBuffer();
+            const decoder = new ImageDecoder({ data: buf, type: file.type });
+            await decoder.tracks.ready;
+            const count = Math.min(decoder.tracks.selectedTrack?.frameCount || 1, 64);
+            for (let i = 0; i < count; i++) {
+              const { image } = await decoder.decode({ frameIndex: i });
+              ctx.clearRect(0, 0, w, h);
+              ctx.drawImage(image, 0, 0, w, h);
+              image.close();
+              frames.push(this._imageDataToFrame(ctx.getImageData(0, 0, w, h), w, h));
+            }
+            decoder.close();
+          }
+        } catch (_) { /* fall back to createImageBitmap */ }
+      }
+      if (!frames.length) {
+        const bitmap = await createImageBitmap(file);
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        bitmap.close?.();
+        frames.push(this._imageDataToFrame(ctx.getImageData(0, 0, w, h), w, h));
+      }
+      this._state.frames = frames;
+      this._state.frameIndex = 0;
+      this._state.status = `Imported ${frames.length} frame(s) from ${file.name}`;
+    } catch (e) {
+      this._state.status = `Import error: ${e.message || e}`;
+    }
+    this._render();
   }
 
   async _send(type, data = {}) { return this._hass.callWS({ type, ...data }); }
@@ -103,11 +194,17 @@ class MagicalLedCard extends HTMLElement {
 
   async _play(service) {
     if (!this._config?.entity) return;
+    if (service === "store_animation" && !confirm("Overwrite the controller's persistent custom animation slot?")) return;
+    this._stopPreview(false);
     this._state.status=`Running ${service}...`; this._render();
     try {
       const data = { entity_id: this._config.entity, frames: this._state.frames };
       if (service === "play_frames") { data.fps = Math.max(0.1, Number(this._state.fps) || 0.1); data.repeat = null; }
-      else if (service === "play_animation") { const uiWs=Math.max(1,Math.min(10,Number(this._state.wireSpeed)||1)); data.wire_speed = 11-uiWs; }
+      else if (service === "play_animation" || service === "store_animation") {
+        const uiWs=Math.max(1,Math.min(10,Number(this._state.wireSpeed)||1));
+        data.wire_speed = 11-uiWs;
+        if (service === "store_animation") data.overwrite = true;
+      }
       await this._hass.callService("magical_led", service, data);
       this._state.status=`${service} sent (${service==="play_frames"?`fps=${data.fps}`:`wire_speed=${data.wire_speed} device`})`;
     } catch(e){ this._state.status=`Error: ${e.message||e}`; }
@@ -143,8 +240,11 @@ class MagicalLedCard extends HTMLElement {
           <label>FPS (live, play_frames)<input id="fps" type="number" min="0.1" max="30" step="0.1" value="${this._esc(this._state.fps)}"></label>
           <label>Wire speed (buffered, 1=slow 10=fast)<input id="ws" type="number" min="1" max="10" step="1" value="${this._esc(this._state.wireSpeed)}"></label>
           <button id="save">Save</button>
+          <button id="preview" class="secondary">${this._previewTimer ? "Stop preview" : "Preview"}</button>
           <button id="playFrames" class="secondary">Play live</button>
           <button id="playAnim" class="secondary">Play buffered</button>
+          <button id="storeAnim" class="danger">Store persistently</button>
+          <label class="secondary" style="display:inline-flex;align-items:center;cursor:pointer;padding:6px 8px;border-radius:8px;border:1px solid var(--divider-color)">Import PNG/GIF<input id="importFile" type="file" accept="image/*" style="display:none"></label>
         </div>
         <div class="muted" style="margin-bottom:10px">Live uses FPS and sends pixels over BLE one-by-one; it cannot be atomically latched, so large grids may show build-up and FPS below throughput is best-effort. Buffered uploads frames and controller plays them atomically by wire speed (1=fastest, 10=slowest on device; UI shows 1=slow 10=fast).</div>
         <div class="row">
@@ -174,12 +274,15 @@ class MagicalLedCard extends HTMLElement {
     $("color")?.addEventListener("input",e=>this._state.color=e.target.value);
     $("brush")?.addEventListener("change",e=>this._state.brush=e.target.value);
     $("save")?.addEventListener("click",()=>this._save());
+    $("preview")?.addEventListener("click",()=>this._togglePreview());
     $("fill")?.addEventListener("click",()=>this._fillFrame());
     $("addFrame")?.addEventListener("click",()=>this._addFrame(false));
     $("dupFrame")?.addEventListener("click",()=>this._addFrame(true));
     $("delFrame")?.addEventListener("click",()=>this._deleteFrame());
     $("playFrames")?.addEventListener("click",()=>this._play("play_frames"));
     $("playAnim")?.addEventListener("click",()=>this._play("play_animation"));
+    $("storeAnim")?.addEventListener("click",()=>this._play("store_animation"));
+    $("importFile")?.addEventListener("change",(e)=>{ const f=e.target.files?.[0]; if(f) this._importImage(f); e.target.value=""; });
     this.shadowRoot.querySelectorAll("[data-frame]").forEach((b)=>b.addEventListener("click",()=>{this._state.frameIndex=Number(b.dataset.frame); this._render();}));
     this.shadowRoot.querySelectorAll("[data-load]").forEach((b)=>b.addEventListener("click",()=>this._load(b.dataset.load)));
     this.shadowRoot.querySelectorAll("[data-del]").forEach((b)=>b.addEventListener("click",()=>this._delete(b.dataset.del)));

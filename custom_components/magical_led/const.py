@@ -7,6 +7,9 @@ DOMAIN = "magical_led"
 CONF_ADDRESS = "address"
 CONF_NAME = "name"
 CONF_ALLOW_PERSISTENT_STORE = "allow_persistent_store"
+CONF_FLIP_X = "flip_x"
+CONF_FLIP_Y = "flip_y"
+CONF_TRANSPOSE = "transpose"
 
 DEFAULT_ALLOW_PERSISTENT_STORE = False
 

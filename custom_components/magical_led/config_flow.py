@@ -19,7 +19,10 @@ if TYPE_CHECKING:
 from .const import (
     CONF_ADDRESS,
     CONF_ALLOW_PERSISTENT_STORE,
+    CONF_FLIP_X,
+    CONF_FLIP_Y,
     CONF_NAME,
+    CONF_TRANSPOSE,
     DEFAULT_ALLOW_PERSISTENT_STORE,
     DOMAIN,
 )
@@ -286,6 +289,18 @@ class MagicalLedOptionsFlow(config_entries.OptionsFlow):
                         default=self.config_entry.options.get(
                             CONF_ALLOW_PERSISTENT_STORE, DEFAULT_ALLOW_PERSISTENT_STORE
                         ),
+                    ): bool,
+                    vol.Required(
+                        CONF_FLIP_X,
+                        default=self.config_entry.options.get(CONF_FLIP_X, False),
+                    ): bool,
+                    vol.Required(
+                        CONF_FLIP_Y,
+                        default=self.config_entry.options.get(CONF_FLIP_Y, False),
+                    ): bool,
+                    vol.Required(
+                        CONF_TRANSPOSE,
+                        default=self.config_entry.options.get(CONF_TRANSPOSE, False),
                     ): bool,
                 }
             ),

@@ -15,7 +15,7 @@ from .const import DOMAIN, SIGNAL_ANIMATIONS_UPDATED
 
 URL_BASE = "/magical_led_static"
 CARD_URL = f"{URL_BASE}/magical-led-card.js"
-CARD_URL_VERSIONED = f"{CARD_URL}?v=2"
+CARD_URL_VERSIONED = f"{CARD_URL}?v=3"
 
 
 async def _async_register_lovelace_resource(hass: HomeAssistant) -> None:

@@ -40,7 +40,10 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
     async_add_entities(
         [
             MagicalLedEffectSelect(runtime, entry.entry_id, address, name),
+            MagicalLedDirectionSelect(runtime, entry.entry_id, address, name),
             MagicalLedSavedAnimationSelect(runtime, entry.entry_id, address, name),
+            MagicalLedControllerAnimationSelect(runtime, entry.entry_id, address, name),
+            MagicalLedControllerImageSelect(runtime, entry.entry_id, address, name),
             MagicalLedScheduleDaysSelect(runtime, entry.entry_id, address, name, "on"),
             MagicalLedScheduleDaysSelect(runtime, entry.entry_id, address, name, "off"),
         ]
@@ -187,4 +190,89 @@ class MagicalLedScheduleDaysSelect(MagicalLedEntity, SelectEntity):
         await self.runtime.manager.async_update_schedule(
             self.runtime.state, self.runtime.device_info, **{f"{self._kind}_days": mask}
         )
+        self.async_write_ha_state()
+
+
+class MagicalLedDirectionSelect(MagicalLedEntity, SelectEntity, RestoreEntity):
+    """Select playback direction (right/left) for library effects."""
+
+    _attr_name = "Effect direction"
+    _attr_icon = "mdi:swap-horizontal"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_options = ["right", "left"]
+
+    def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:
+        super().__init__(runtime, entry_id, address, name)
+        self._attr_unique_id = f"{entry_id}_direction"
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def current_option(self) -> str:
+        return self.runtime.state.direction
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state and last_state.state in ("right", "left"):
+            self.runtime.state.direction = last_state.state
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in ("right", "left"):
+            raise ValueError(f"Unsupported direction: {option}")
+        self.runtime.state.direction = option
+        library_effects = get_library_effects()
+        if self.runtime.state.effect in library_effects:
+            await self.runtime.manager.async_set_effect(
+                self.runtime.state,
+                self.runtime.state.effect,
+                app_effects=APP_EFFECTS,
+                library_effects=library_effects,
+            )
+        self.async_write_ha_state()
+
+
+class MagicalLedControllerAnimationSelect(MagicalLedEntity, SelectEntity):
+    """Select built-in controller animation preset (ANIM 1..25)."""
+
+    _attr_name = "Controller animation"
+    _attr_icon = "mdi:filmstrip"
+    _attr_options = [f"Animation {i}" for i in range(1, 26)]
+
+    def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:
+        super().__init__(runtime, entry_id, address, name)
+        self._attr_unique_id = f"{entry_id}_controller_animation"
+
+    @property
+    def current_option(self) -> str | None:
+        preset = self.runtime.state.controller_animation
+        return f"Animation {preset}" if preset is not None else None
+
+    async def async_select_option(self, option: str) -> None:
+        preset = int(option.split()[-1])
+        await self.runtime.manager.async_select_controller_animation(self.runtime.state, preset)
+        self.async_write_ha_state()
+
+
+class MagicalLedControllerImageSelect(MagicalLedEntity, SelectEntity):
+    """Select built-in controller image preset (IMAG 1..25)."""
+
+    _attr_name = "Controller image"
+    _attr_icon = "mdi:image"
+    _attr_options = [f"Image {i}" for i in range(1, 26)]
+
+    def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:
+        super().__init__(runtime, entry_id, address, name)
+        self._attr_unique_id = f"{entry_id}_controller_image"
+
+    @property
+    def current_option(self) -> str | None:
+        preset = self.runtime.state.controller_image
+        return f"Image {preset}" if preset is not None else None
+
+    async def async_select_option(self, option: str) -> None:
+        preset = int(option.split()[-1])
+        await self.runtime.manager.async_select_controller_image(self.runtime.state, preset)
         self.async_write_ha_state()

@@ -45,6 +45,9 @@ class MagicalLedState:
     reconnect_scheduled_at: str | None = None
     resend_on_reconnect: bool = True
     persist_effect: bool = False
+    direction: str = "right"
+    controller_animation: int | None = None
+    controller_image: int | None = None
 
 
 @dataclass
@@ -112,6 +115,15 @@ class MagicalLedManager:
         self._disconnected_since: float | None = None
         self._intentional_disconnect = False
         self._stopped = False
+        self.default_mapping = FrameMapping()
+
+    def set_orientation(
+        self, *, flip_x: bool = False, flip_y: bool = False, transpose: bool = False
+    ) -> None:
+        """Update the device's default mounting orientation mapping."""
+        self.default_mapping = FrameMapping(
+            transpose=bool(transpose), flip_x=bool(flip_x), flip_y=bool(flip_y)
+        )
 
     def _create_task(self, coro, name: str) -> asyncio.Task:
         if self.hass is not None and hasattr(self.hass, "async_create_background_task"):
@@ -628,6 +640,8 @@ class MagicalLedManager:
                         brightness=target_brightness,
                         delivery="auto",
                         wire_speed=state.wire_speed,
+                        direction=state.direction,
+                        mapping=self.default_mapping,
                         persist=state.persist_effect,
                     )
 
@@ -700,6 +714,8 @@ class MagicalLedManager:
                     brightness=state.brightness,
                     delivery="auto",
                     wire_speed=wire_speed,
+                    direction=state.direction,
+                    mapping=self.default_mapping,
                     persist=target_persist,
                 )
 
@@ -739,6 +755,8 @@ class MagicalLedManager:
                     brightness=state.brightness,
                     delivery="auto",
                     wire_speed=state.wire_speed,
+                    direction=state.direction,
+                    mapping=self.default_mapping,
                 )
 
             await self.async_execute(state, f"resend {effect}", _op)
@@ -905,6 +923,26 @@ class MagicalLedManager:
         state.effect = name
         self._notify()
         return result
+
+    async def async_select_controller_animation(
+        self, state: MagicalLedState, preset: int
+    ) -> None:
+        async def _op(strip: Strip):
+            await strip.select_animation(preset)
+
+        await self.async_execute(state, f"select_animation {preset}", _op)
+        state.is_on = True
+        state.controller_animation = preset
+        self._notify()
+
+    async def async_select_controller_image(self, state: MagicalLedState, preset: int) -> None:
+        async def _op(strip: Strip):
+            await strip.select_image(preset)
+
+        await self.async_execute(state, f"select_image {preset}", _op)
+        state.is_on = True
+        state.controller_image = preset
+        self._notify()
 
     @staticmethod
     def build_mapping(mapping: dict[str, Any] | None) -> FrameMapping | None:

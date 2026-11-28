@@ -47,7 +47,10 @@
         "title": "Magical LED options",
         "description": "Persistent store overwrites the controller's single custom animation slot. Keep this disabled unless you explicitly want persistent device writes.",
         "data": {
-          "allow_persistent_store": "Allow persistent device writes (destructive)"
+          "allow_persistent_store": "Allow persistent device writes (destructive)",
+          "flip_x": "Mirror horizontally (flip X)",
+          "flip_y": "Flip vertically (flip Y)",
+          "transpose": "Swap X and Y axes (transpose)"
         }
       }
     }

@@ -38,7 +38,10 @@ from .const import (
     ATTR_WIRE_SPEED,
     CONF_ADDRESS,
     CONF_ALLOW_PERSISTENT_STORE,
+    CONF_FLIP_X,
+    CONF_FLIP_Y,
     CONF_NAME,
+    CONF_TRANSPOSE,
     DEFAULT_ALLOW_PERSISTENT_STORE,
     DOMAIN,
     SERVICE_CONNECT,
@@ -100,9 +103,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: MagicalLedConfigEntry) -
         ) from err
 
     manager = MagicalLedManager(hass, address, name)
+    manager.set_orientation(
+        flip_x=bool(entry.options.get(CONF_FLIP_X, False)),
+        flip_y=bool(entry.options.get(CONF_FLIP_Y, False)),
+        transpose=bool(entry.options.get(CONF_TRANSPOSE, False)),
+    )
     runtime = MagicalLedRuntimeData(manager=manager)
     manager.state = runtime.state
     runtime.animations = domain_data["animation_store"].animations
+
+    async def _options_updated(hass_obj: HomeAssistant, updated_entry: MagicalLedConfigEntry):
+        manager.set_orientation(
+            flip_x=bool(updated_entry.options.get(CONF_FLIP_X, False)),
+            flip_y=bool(updated_entry.options.get(CONF_FLIP_Y, False)),
+            transpose=bool(updated_entry.options.get(CONF_TRANSPOSE, False)),
+        )
+
+    entry.async_on_unload(entry.add_update_listener(_options_updated))
 
     # Optimistic restore handled by entities via RestoreEntity; stay available during
     # initial reconnect grace period (becomes unavailable after 15 minutes disconnected).
