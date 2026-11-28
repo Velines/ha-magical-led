@@ -9,8 +9,9 @@ import voluptuous as vol
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_ANIMATIONS_UPDATED
 
 URL_BASE = "/magical_led_static"
 CARD_URL = f"{URL_BASE}/magical-led-card.js"
@@ -140,7 +141,7 @@ async def websocket_device_info(hass: HomeAssistant, connection, msg) -> None:
 )
 @websocket_api.async_response
 async def websocket_animations_list(hass: HomeAssistant, connection, msg) -> None:
-    store = hass.data[DOMAIN].get("animation_store")
+    store = hass.data.get(DOMAIN, {}).get("animation_store")
     connection.send_result(msg["id"], store.animations if store else {})
 
 
@@ -150,13 +151,18 @@ async def websocket_animations_list(hass: HomeAssistant, connection, msg) -> Non
         vol.Required("entry_id"): str,
         vol.Required("animation_name"): str,
         vol.Required("frames"): list,
-        vol.Optional("fps", default=1): vol.Coerce(float),
-        vol.Optional("wire_speed", default=10): vol.Coerce(int),
+        vol.Optional("fps", default=1): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=30)),
+        vol.Optional("wire_speed", default=10): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=10)
+        ),
     }
 )
 @websocket_api.async_response
 async def websocket_animations_save(hass: HomeAssistant, connection, msg) -> None:
-    store = hass.data[DOMAIN]["animation_store"]
+    store = hass.data.get(DOMAIN, {}).get("animation_store")
+    if store is None:
+        connection.send_error(msg["id"], "not_ready", "Animation store not initialized")
+        return
     definition = {
         "name": msg["animation_name"],
         "frames": msg["frames"],
@@ -168,6 +174,7 @@ async def websocket_animations_save(hass: HomeAssistant, connection, msg) -> Non
     for entry in hass.config_entries.async_entries(DOMAIN):
         if hasattr(entry, "runtime_data") and entry.runtime_data:
             entry.runtime_data.animations = store.animations
+    async_dispatcher_send(hass, SIGNAL_ANIMATIONS_UPDATED)
     connection.send_result(msg["id"], {"ok": True})
 
 
@@ -180,9 +187,13 @@ async def websocket_animations_save(hass: HomeAssistant, connection, msg) -> Non
 )
 @websocket_api.async_response
 async def websocket_animations_delete(hass: HomeAssistant, connection, msg) -> None:
-    store = hass.data[DOMAIN]["animation_store"]
+    store = hass.data.get(DOMAIN, {}).get("animation_store")
+    if store is None:
+        connection.send_error(msg["id"], "not_ready", "Animation store not initialized")
+        return
     await store.async_delete(msg["animation_name"])
     for entry in hass.config_entries.async_entries(DOMAIN):
         if hasattr(entry, "runtime_data") and entry.runtime_data:
             entry.runtime_data.animations = store.animations
+    async_dispatcher_send(hass, SIGNAL_ANIMATIONS_UPDATED)
     connection.send_result(msg["id"], {"ok": True})

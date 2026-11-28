@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 
-from .const import CONF_ADDRESS, CONF_NAME, DOMAIN
+from .const import CONF_ADDRESS, CONF_NAME, DOMAIN, SIGNAL_ANIMATIONS_UPDATED
 from .entity import MagicalLedEntity
 
 
@@ -102,6 +102,12 @@ class MagicalLedStorageSensor(MagicalLedDiagnosticSensor):
     def __init__(self, runtime, entry_id, address, name) -> None:
         super().__init__(runtime, entry_id, address, name)
         self._attr_unique_id = f"{entry_id}_storage"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_ANIMATIONS_UPDATED, self._handle_update)
+        )
 
     @property
     def native_value(self):

@@ -55,14 +55,18 @@ class MagicalLedConnectButton(MagicalLedEntity, ButtonEntity):
         super().__init__(runtime, entry_id, address, name)
         self._attr_unique_id = f"{entry_id}_connect"
 
+    @property
+    def available(self) -> bool:
+        return True
+
     async def async_press(self) -> None:
         await self.runtime.manager.async_connect(self.runtime.state)
 
 
 class MagicalLedDisconnectButton(MagicalLedEntity, ButtonEntity):
-    """Button to explicitly disconnect from the device."""
+    """Button to explicitly disconnect from the device (temporarily for 10 minutes)."""
 
-    _attr_name = "Disconnect"
+    _attr_name = "Disconnect (10 min)"
     _attr_icon = "mdi:bluetooth-off"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -70,8 +74,19 @@ class MagicalLedDisconnectButton(MagicalLedEntity, ButtonEntity):
         super().__init__(runtime, entry_id, address, name)
         self._attr_unique_id = f"{entry_id}_disconnect"
 
+    @property
+    def extra_state_attributes(self):
+        return {
+            "note": (
+                "Disconnect only disconnects for 10 minutes, after which the integration "
+                "automatically reconnects."
+            ),
+            "auto_reconnect_minutes": 10,
+            "reconnect_scheduled_at": self.runtime.state.reconnect_scheduled_at,
+        }
+
     async def async_press(self) -> None:
-        await self.runtime.manager.async_disconnect()
+        await self.runtime.manager.async_disconnect(manual=True)
 
 
 class MagicalLedTurnOnButton(MagicalLedEntity, ButtonEntity):

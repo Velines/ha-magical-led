@@ -58,6 +58,15 @@ class MagicalLedCard extends HTMLElement {
     this._render();
   }
 
+  _esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   _emptyFrame(w, h, fill = [0,0,0]) { return Array.from({ length: h }, () => Array.from({ length: w }, () => [...fill])); }
   _hexToRgb(hex) { const m=/^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex); return m?[parseInt(m[1],16),parseInt(m[2],16),parseInt(m[3],16)]:[255,0,0]; }
   _rgbToHex(rgb) { return "#" + rgb.map((c)=>Number(c).toString(16).padStart(2,"0")).join(""); }
@@ -128,18 +137,18 @@ class MagicalLedCard extends HTMLElement {
       </style>
       <ha-card>
         <div style="font-size:18px;font-weight:500;margin-bottom:4px">Magical LED Animation Editor</div>
-        <div class="muted">Custom card. ${this._config.entity}${this._info?` - ${this._info.width}x${this._info.height}`:""}</div>
+        <div class="muted">Custom card. ${this._esc(this._config.entity)}${this._info?` - ${this._info.width}x${this._info.height}`:""}</div>
         <div class="row" style="margin-top:10px">
-          <label>Name<input id="name" value="${this._state.name}" placeholder="my-animation"></label>
-          <label>FPS (live, play_frames)<input id="fps" type="number" min="0.1" max="30" step="0.1" value="${this._state.fps}"></label>
-          <label>Wire speed (buffered, 1=slow 10=fast)<input id="ws" type="number" min="1" max="10" step="1" value="${this._state.wireSpeed}"></label>
+          <label>Name<input id="name" value="${this._esc(this._state.name)}" placeholder="my-animation"></label>
+          <label>FPS (live, play_frames)<input id="fps" type="number" min="0.1" max="30" step="0.1" value="${this._esc(this._state.fps)}"></label>
+          <label>Wire speed (buffered, 1=slow 10=fast)<input id="ws" type="number" min="1" max="10" step="1" value="${this._esc(this._state.wireSpeed)}"></label>
           <button id="save">Save</button>
           <button id="playFrames" class="secondary">Play live</button>
           <button id="playAnim" class="secondary">Play buffered</button>
         </div>
-        <div class="muted" style="margin-bottom:10px">Live uses FPS and sends pixels over BLE one-by-one; it cannot be atomically latched, so large grids may show build-up and FPS below throughput is best-effort. Buffered uploads frames and controller plays them atomically by wire speed (1=slowest, 10=fastest on device; UI shows 1=slow 10=fast).</div>
+        <div class="muted" style="margin-bottom:10px">Live uses FPS and sends pixels over BLE one-by-one; it cannot be atomically latched, so large grids may show build-up and FPS below throughput is best-effort. Buffered uploads frames and controller plays them atomically by wire speed (1=fastest, 10=slowest on device; UI shows 1=slow 10=fast).</div>
         <div class="row">
-          <label>Color<input id="color" type="color" value="${this._state.color}"></label>
+          <label>Color<input id="color" type="color" value="${this._esc(this._state.color)}"></label>
           <label>Tool<select id="brush"><option value="paint" ${this._state.brush==="paint"?"selected":""}>Paint</option><option value="erase" ${this._state.brush==="erase"?"selected":""}>Erase</option></select></label>
           <button id="fill" class="secondary">Fill</button>
           <button id="addFrame" class="secondary">Add frame</button>
@@ -150,9 +159,9 @@ class MagicalLedCard extends HTMLElement {
         <div class="grid" id="grid" style="grid-template-columns:repeat(${this._state.width}, 16px);">
           ${f.map((row,y)=>row.map((rgb,x)=>`<div class="cell" data-x="${x}" data-y="${y}" style="background:${this._rgbToHex(rgb)}"></div>`).join("")).join("")}
         </div>
-        <div class="status">${this._state.status||""}</div>
+        <div class="status">${this._esc(this._state.status||"")}</div>
         <div style="margin-top:12px;font-weight:500">Saved animations</div>
-        <div class="frames">${names.length?names.map((n)=>`<span style="display:inline-flex;gap:4px;align-items:center"><button class="secondary" data-load="${n}">${n}</button><button class="danger" data-del="${n}">x</button></span>`).join(""):'<span class="muted">None</span>'}</div>
+        <div class="frames">${names.length?names.map((n)=>`<span style="display:inline-flex;gap:4px;align-items:center"><button class="secondary" data-load="${this._esc(n)}">${this._esc(n)}</button><button class="danger" data-del="${this._esc(n)}">x</button></span>`).join(""):'<span class="muted">None</span>'}</div>
       </ha-card>`;
     this._bind();
   }
@@ -186,10 +195,15 @@ class MagicalLedCard extends HTMLElement {
 class MagicalLedCardEditor extends HTMLElement {
   setConfig(config){ this._config=config; this._render(); }
   set hass(hass){ this._hass=hass; this._render(); }
+  _esc(s){ return String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
   _render(){
     if(!this._hass||!this._config) return;
-    const entities = Object.keys(this._hass.states).filter((e)=>e.startsWith("light.") && e.includes("magical") || e.startsWith("light."));
-    this.innerHTML = `<div style="padding:8px"><label>Entity<select id="entity">${entities.map((e)=>`<option value="${e}" ${e===this._config.entity?"selected":""}>${e}</option>`).join("")}</select></label></div>`;
+    const entities = Object.keys(this._hass.states).filter((e)=>e.startsWith("light."));
+    if(!this._config.entity && entities.length) {
+      this._config = {...this._config, entity: entities[0]};
+      this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:this._config}, bubbles:true, composed:true}));
+    }
+    this.innerHTML = `<div style="padding:8px"><label>Entity<select id="entity">${entities.map((e)=>`<option value="${this._esc(e)}" ${e===this._config.entity?"selected":""}>${this._esc(e)}</option>`).join("")}</select></label></div>`;
     this.querySelector("#entity")?.addEventListener("change",(e)=>{ this._config={...this._config, entity:e.target.value}; this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:this._config}, bubbles:true, composed:true})); });
   }
 }

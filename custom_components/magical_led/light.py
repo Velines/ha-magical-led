@@ -49,11 +49,6 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
         return self.runtime.state.rgb
 
     @property
-    def available(self) -> bool:
-        # Allow commands even if probe failed; state reflects last op.
-        return True
-
-    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {
             "effect": self.runtime.state.effect,
@@ -67,7 +62,7 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
         if not last_state:
             return
         state = self.runtime.state
-        if state.is_on is None:
+        if state.is_on is None and last_state.state in ("on", "off"):
             state.is_on = last_state.state == "on"
         if state.brightness is None and last_state.attributes.get(ATTR_BRIGHTNESS) is not None:
             state.brightness = int(last_state.attributes[ATTR_BRIGHTNESS])

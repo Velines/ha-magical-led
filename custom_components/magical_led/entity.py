@@ -29,6 +29,10 @@ class MagicalLedEntity(Entity):
             name=name,
         )
 
+    @property
+    def available(self) -> bool:
+        return self.runtime.state.available
+
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(self.runtime.manager.add_listener(self._handle_update))
 

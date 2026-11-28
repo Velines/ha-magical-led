@@ -100,11 +100,13 @@ class MagicalLedConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Scan for compatible devices."""
         errors: dict[str, str] = {}
         if user_input is not None and CONF_ADDRESS in user_input:
-            address = user_input[CONF_ADDRESS]
-            name = self._discovered.get(address, "Magical LED")
+            address = user_input[CONF_ADDRESS].strip()
+            discovered_name = self._discovered.get(address, "Magical LED")
+            raw_name = (user_input.get(CONF_NAME) or "").strip()
+            name = raw_name or discovered_name
             await self.async_set_unique_id(address.lower())
             self._abort_if_unique_id_configured()
-            return await self._async_validate_and_create(address, user_input.get(CONF_NAME, name))
+            return await self._async_validate_and_create(address, name)
 
         if user_input is not None and user_input.get("action") == "manual":
             return await self.async_step_manual()
@@ -112,16 +114,30 @@ class MagicalLedConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             user_input = None  # fall through to perform scan
 
         if user_input is None or CONF_ADDRESS not in user_input:
+            discovered: dict[str, str] = {}
             try:
-                from magical_led import scan
+                from homeassistant.components import bluetooth
 
-                devices = await scan(timeout=8)
+                for info in bluetooth.async_discovered_service_info(self.hass, connectable=True):
+                    if info.manufacturer_data.get(0x5254, b"").startswith(b"\x00\x56"):
+                        discovered[info.address] = _name_for_device(info)
             except Exception:  # noqa: BLE001
-                _LOGGER.exception("Scan failed")
-                devices = []
-                errors["base"] = "scan_failed"
+                _LOGGER.debug("HA bluetooth discovery lookup skipped", exc_info=True)
 
-            self._discovered = {d.address: _name_for_device(d) for d in devices}
+            if not discovered:
+                try:
+                    from magical_led import scan
+
+                    devices = await scan(timeout=8)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Scan failed")
+                    devices = []
+                    errors["base"] = "scan_failed"
+
+                for dev in devices:
+                    discovered[dev.address] = _name_for_device(dev)
+
+            self._discovered = discovered
 
         options = [
             selector.SelectOptionDict(value=addr, label=label)
@@ -168,6 +184,18 @@ class MagicalLedConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             address = user_input[CONF_ADDRESS].strip()
             name = user_input.get(CONF_NAME, "Magical LED").strip() or "Magical LED"
+            if not address:
+                errors["base"] = "cannot_connect"
+                return self.async_show_form(
+                    step_id="manual",
+                    data_schema=vol.Schema(
+                        {
+                            vol.Required(CONF_ADDRESS): str,
+                            vol.Optional(CONF_NAME, default=name): str,
+                        }
+                    ),
+                    errors=errors,
+                )
             await self.async_set_unique_id(address.lower())
             self._abort_if_unique_id_configured()
             return await self._async_validate_and_create(address, name, errors)
@@ -187,10 +215,33 @@ class MagicalLedConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         errors = errors if errors is not None else {}
         try:
-            from magical_led import connect
+            ble_device = None
+            try:
+                from homeassistant.components import bluetooth
 
-            async with connect(address, timeout=15) as strip:
-                await strip.read_version()
+                ble_device = bluetooth.async_ble_device_from_address(
+                    self.hass, address, connectable=True
+                )
+            except Exception:  # noqa: BLE001
+                ble_device = None
+
+            if ble_device is not None:
+                from bleak import BleakClient
+                from bleak_retry_connector import establish_connection
+
+                from magical_led import Strip
+
+                client = await establish_connection(BleakClient, ble_device, name)
+                try:
+                    strip = Strip(client)
+                    await strip.read_version()
+                finally:
+                    await client.disconnect()
+            else:
+                from magical_led import connect
+
+                async with connect(address, timeout=15) as strip:
+                    await strip.read_version()
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Failed to connect/validate %s", address)
             errors["base"] = "cannot_connect"
@@ -216,14 +267,11 @@ class MagicalLedConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        return MagicalLedOptionsFlow(config_entry)
+        return MagicalLedOptionsFlow()
 
 
 class MagicalLedOptionsFlow(config_entries.OptionsFlow):
     """Options flow."""
-
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None:

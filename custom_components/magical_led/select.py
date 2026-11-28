@@ -37,10 +37,6 @@ class MagicalLedEffectSelect(MagicalLedEntity, SelectEntity, RestoreEntity):
     def current_option(self) -> str | None:
         return self.runtime.state.effect
 
-    @property
-    def available(self) -> bool:
-        return True
-
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last_state = await self.async_get_last_state()

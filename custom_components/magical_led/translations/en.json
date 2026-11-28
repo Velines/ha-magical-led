@@ -70,8 +70,8 @@
       "description": "Explicitly establish BLE connection to the device."
     },
     "disconnect": {
-      "name": "Disconnect",
-      "description": "Explicitly disconnect BLE connection from the device."
+      "name": "Disconnect (10 min)",
+      "description": "Explicitly disconnect BLE connection from the device. Note: disconnect only disconnects for 10 minutes, after which the integration automatically reconnects."
     }
   }
 }

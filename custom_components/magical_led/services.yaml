@@ -241,6 +241,11 @@ run_library_effect:
           min: 0
           max: 255
           step: 1
+    persist:
+      required: false
+      description: Store the effect persistently on the controller (defaults to the Persist effect toggle).
+      selector:
+        boolean:
     transpose:
       required: false
       default: false
@@ -342,8 +347,10 @@ connect:
           integration: magical_led
 
 disconnect:
-  name: Disconnect
-  description: Explicitly disconnect BLE connection from the device.
+  name: Disconnect (10 min)
+  description: >-
+    Explicitly disconnect BLE connection from the device. Note: disconnect only
+    disconnects for 10 minutes, after which the integration automatically reconnects.
   fields:
     entity_id:
       required: false

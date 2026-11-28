@@ -40,10 +40,6 @@ class MagicalLedSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
     def native_value(self) -> float | None:
         return float(self.runtime.state.speed)
 
-    @property
-    def available(self) -> bool:
-        return True
-
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
@@ -53,18 +49,11 @@ class MagicalLedSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         speed = int(value)
-        await self.runtime.manager.async_set_speed(self.runtime.state, speed)
-        # For active app effects, re-apply so speed takes effect immediately.
         effect = self.runtime.state.effect
-        if effect in {
-            "Flashing",
-            "Hot Wheels",
-            "Meteor",
-            "Chase",
-            "Explosion",
-        }:
-            from .const import APP_EFFECTS, LIBRARY_EFFECTS
+        from .const import APP_EFFECTS, LIBRARY_EFFECTS
 
+        if effect in APP_EFFECTS and APP_EFFECTS[effect] != 0:
+            # Re-apply active app effect with the new speed so it takes effect immediately.
             await self.runtime.manager.async_set_effect(
                 self.runtime.state,
                 effect,
@@ -72,6 +61,8 @@ class MagicalLedSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
                 library_effects=LIBRARY_EFFECTS,
                 speed=speed,
             )
+        else:
+            await self.runtime.manager.async_set_speed(self.runtime.state, speed)
         self.async_write_ha_state()
 
 
@@ -102,10 +93,6 @@ class MagicalLedWireSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
     def native_value(self) -> float | None:
         return float(self._device_to_ui(self.runtime.state.wire_speed))
 
-    @property
-    def available(self) -> bool:
-        return True
-
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
@@ -119,9 +106,9 @@ class MagicalLedWireSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
         self.runtime.state.wire_speed = wire_speed
         # Buffered library effects run autonomously on controller; re-run to apply new speed.
         effect = self.runtime.state.effect
-        if effect in {"XMAS 01", "XMAS 02", "XMAS 01 static", "XMAS 02 static"}:
-            from .const import APP_EFFECTS, LIBRARY_EFFECTS
+        from .const import APP_EFFECTS, LIBRARY_EFFECTS
 
+        if effect in LIBRARY_EFFECTS:
             await self.runtime.manager.async_set_effect(
                 self.runtime.state,
                 effect,

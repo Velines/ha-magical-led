@@ -6,13 +6,20 @@ import asyncio
 import contextlib
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 
 from magical_led import Strip, scan
 from magical_led.frames import FrameMapping
 
-from .const import APP_EFFECTS, LIBRARY_EFFECTS
+from .const import (
+    APP_EFFECTS,
+    LIBRARY_EFFECTS,
+    MANUAL_DISCONNECT_RECONNECT_DELAY,
+    RECONNECT_RETRY_INTERVAL,
+    RECONNECT_UNAVAILABLE_TIMEOUT,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,12 +36,15 @@ class MagicalLedState:
     effect: str = "Off"
     last_operation: str = "idle"
     last_error: str | None = None
-    available: bool = False
+    available: bool = True
     connected: bool = False
     rssi: int | None = None
     reconnect_count: int = 0
     last_connect_at: str | None = None
     last_disconnect_at: str | None = None
+    reconnect_scheduled_at: str | None = None
+    resend_on_reconnect: bool = True
+    persist_effect: bool = False
 
 
 @dataclass
@@ -70,7 +80,16 @@ class MagicalLedRuntimeData:
 class MagicalLedManager:
     """Serialize BLE access to a Magical LED strip."""
 
-    def __init__(self, hass, address: str, name: str) -> None:
+    def __init__(
+        self,
+        hass,
+        address: str,
+        name: str,
+        *,
+        retry_interval: float = RECONNECT_RETRY_INTERVAL,
+        unavailable_timeout: float = RECONNECT_UNAVAILABLE_TIMEOUT,
+        manual_reconnect_delay: float = MANUAL_DISCONNECT_RECONNECT_DELAY,
+    ) -> None:
         self.hass = hass
         self.address = address
         self.name = name
@@ -80,6 +99,39 @@ class MagicalLedManager:
         self._client: Any = None
         self._strip: Strip | None = None
         self._listeners: list[callable] = []
+        self._retry_interval = retry_interval
+        self._unavailable_timeout = unavailable_timeout
+        self._manual_reconnect_delay = manual_reconnect_delay
+        self._reconnect_task: asyncio.Task | None = None
+        self._manual_reconnect_task: asyncio.Task | None = None
+        self._unavailable_task: asyncio.Task | None = None
+        self._disconnected_since: float | None = None
+        self._intentional_disconnect = False
+        self._stopped = False
+
+    def _create_task(self, coro, name: str) -> asyncio.Task:
+        if self.hass is not None and hasattr(self.hass, "async_create_background_task"):
+            return self.hass.async_create_background_task(coro, name=name)
+        return asyncio.create_task(coro, name=name)
+
+    def _cancel_task(self, attr: str) -> None:
+        task: asyncio.Task | None = getattr(self, attr)
+        setattr(self, attr, None)
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    async def _cancel_all_tasks(self) -> None:
+        current = asyncio.current_task()
+        tasks: list[asyncio.Task] = []
+        for attr in ("_reconnect_task", "_manual_reconnect_task", "_unavailable_task"):
+            task: asyncio.Task | None = getattr(self, attr)
+            setattr(self, attr, None)
+            if task is not None and not task.done() and task is not current:
+                task.cancel()
+                tasks.append(task)
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     def add_listener(self, callback) -> callable:
         self._listeners.append(callback)
@@ -98,24 +150,66 @@ class MagicalLedManager:
         """Scan for compatible devices."""
         return await scan(timeout=timeout)
 
-    async def async_disconnect(self) -> None:
-        """Disconnect persistent BLE client."""
+    async def _drop_client(self) -> None:
+        """Disconnect and clear the active BLE client without triggering reconnect."""
         async with self._connect_lock:
             client = self._client
             self._client = None
             self._strip = None
             if client is not None:
+                self._intentional_disconnect = True
                 try:
                     await client.disconnect()
                 except Exception:  # noqa: BLE001
                     _LOGGER.debug("Error disconnecting from %s", self.address, exc_info=True)
-            if self.state is not None:
-                self.state.connected = False
-                self.state.last_disconnect_at = datetime.now(UTC).isoformat()
-                self._notify()
+                finally:
+                    self._intentional_disconnect = False
+
+    async def async_shutdown(self) -> None:
+        """Stop all background reconnect tasks and disconnect cleanly."""
+        self._stopped = True
+        await self._cancel_all_tasks()
+        await self._drop_client()
+        if self.state is not None:
+            self.state.connected = False
+            self.state.reconnect_scheduled_at = None
+            self._notify()
+
+    async def async_disconnect(self, *, manual: bool = False) -> None:
+        """Disconnect persistent BLE client.
+
+        When manual=True (user pressed Disconnect), automatically reconnect after
+        10 minutes.
+        """
+        self._cancel_task("_reconnect_task")
+        self._cancel_task("_unavailable_task")
+        self._cancel_task("_manual_reconnect_task")
+        self._disconnected_since = None
+        await self._drop_client()
+        if self.state is not None:
+            self.state.connected = False
+            self.state.last_disconnect_at = datetime.now(UTC).isoformat()
+            if manual and not self._stopped:
+                reconnect_at = datetime.now(UTC) + timedelta(seconds=self._manual_reconnect_delay)
+                self.state.reconnect_scheduled_at = reconnect_at.isoformat()
+                self.state.last_operation = "disconnect: ok (reconnects in 10 min)"
+            else:
+                self.state.reconnect_scheduled_at = None
+            self._notify()
+        if manual and not self._stopped:
+            _LOGGER.info(
+                "Magical LED %s disconnected manually; will reconnect in %.0f seconds",
+                self.address,
+                self._manual_reconnect_delay,
+            )
+            self._manual_reconnect_task = self._create_task(
+                self._manual_reconnect_loop(),
+                f"magical_led_manual_reconnect_{self.address}",
+            )
 
     async def async_connect(self, state: MagicalLedState) -> None:
         """Explicitly establish BLE connection."""
+        connected = False
         async with self._lock:
             state.last_operation = "connect"
             state.last_error = None
@@ -125,26 +219,150 @@ class MagicalLedManager:
                 state.available = True
                 state.connected = self._client is not None and self._client.is_connected
                 state.last_operation = "connect: ok"
+                connected = state.connected
             except Exception as err:  # noqa: BLE001
-                state.available = False
                 state.connected = False
                 state.last_error = str(err)
                 state.last_operation = f"connect: {err}"
                 _LOGGER.warning("Magical LED %s connect failed: %s", self.address, err)
+                self.start_reconnect_loop()
                 raise
             finally:
                 self._notify()
+        if connected:
+            await self._maybe_resend_state_on_reconnect()
 
     def _on_disconnect(self, _client) -> None:
-        """Handle unexpected disconnect."""
-        _LOGGER.debug("Magical LED %s disconnected", self.address)
+        """Handle unexpected disconnect callback from Bleak."""
+        if self._intentional_disconnect or self._stopped:
+            return
+        _LOGGER.debug("Magical LED %s disconnected unexpectedly", self.address)
+        if self.hass is not None and hasattr(self.hass, "loop"):
+            self.hass.loop.call_soon_threadsafe(self._handle_unexpected_disconnect)
+        else:
+            try:
+                asyncio.get_running_loop().call_soon(self._handle_unexpected_disconnect)
+            except RuntimeError:
+                self._handle_unexpected_disconnect()
+
+    def _handle_unexpected_disconnect(self) -> None:
+        """Mark disconnected and start continuous reconnect with 15-min timeout."""
+        if self._intentional_disconnect or self._stopped:
+            return
         self._client = None
         self._strip = None
         if self.state is not None:
             self.state.connected = False
-            self.state.available = False
             self.state.last_disconnect_at = datetime.now(UTC).isoformat()
             self._notify()
+        self.start_reconnect_loop()
+
+    def start_reconnect_loop(self) -> None:
+        """Start continuous background reconnect and the 15-minute unavailable timer."""
+        if self._stopped:
+            return
+        self._cancel_task("_manual_reconnect_task")
+        if self.state is not None and self.state.reconnect_scheduled_at is not None:
+            self.state.reconnect_scheduled_at = None
+            self._notify()
+        if self._disconnected_since is None:
+            self._disconnected_since = monotonic()
+        if self._unavailable_task is None or self._unavailable_task.done():
+            elapsed = monotonic() - self._disconnected_since
+            remaining = max(0.0, self._unavailable_timeout - elapsed)
+            self._unavailable_task = self._create_task(
+                self._unavailable_countdown(remaining),
+                f"magical_led_unavailable_{self.address}",
+            )
+        if self._reconnect_task is None or self._reconnect_task.done():
+            self._reconnect_task = self._create_task(
+                self._reconnect_loop(),
+                f"magical_led_reconnect_{self.address}",
+            )
+
+    async def _unavailable_countdown(self, delay: float) -> None:
+        """Mark device unavailable if still disconnected after 15 minutes."""
+        try:
+            await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            return
+        if self._stopped or (self._client is not None and self._client.is_connected):
+            return
+        if self.state is not None and self.state.available:
+            _LOGGER.warning(
+                "Magical LED %s still disconnected after %.0f seconds; marking unavailable",
+                self.address,
+                self._unavailable_timeout,
+            )
+            self.state.available = False
+            self.state.last_operation = "disconnected: unavailable"
+            self._notify()
+
+    async def _maybe_resend_state_on_reconnect(self) -> None:
+        """Re-send the last stored state after reconnecting if enabled."""
+        state = self.state
+        if state is None or not state.resend_on_reconnect or state.is_on is None:
+            return
+        _LOGGER.debug("Re-sending stored state to Magical LED %s after reconnect", self.address)
+        try:
+            await self.async_resend_state(state)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Failed to re-send stored state after reconnect for %s: %s", self.address, err
+            )
+
+    async def _reconnect_loop(self) -> None:
+        """Continuously try to reconnect until connected or shut down."""
+        while not self._stopped:
+            if self._client is not None and self._client.is_connected:
+                return
+            try:
+                await self._ensure_connected()
+                _LOGGER.info("Reconnected to Magical LED %s", self.address)
+                await self._maybe_resend_state_on_reconnect()
+                return
+            except asyncio.CancelledError:
+                return
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Reconnect attempt failed for %s: %s", self.address, err)
+                if (
+                    self._disconnected_since is not None
+                    and monotonic() - self._disconnected_since >= self._unavailable_timeout
+                    and self.state is not None
+                    and self.state.available
+                ):
+                    self.state.available = False
+                    self.state.last_operation = "disconnected: unavailable"
+                    self._notify()
+            try:
+                await asyncio.sleep(self._retry_interval)
+            except asyncio.CancelledError:
+                return
+
+    async def _manual_reconnect_loop(self) -> None:
+        """Wait 10 minutes after manual disconnect, then reconnect."""
+        try:
+            await asyncio.sleep(self._manual_reconnect_delay)
+        except asyncio.CancelledError:
+            return
+        if self._stopped:
+            return
+        if self.state is not None:
+            self.state.reconnect_scheduled_at = None
+            self._notify()
+        _LOGGER.info(
+            "Manual disconnect timer elapsed for Magical LED %s; reconnecting", self.address
+        )
+        try:
+            await self._ensure_connected()
+            await self._maybe_resend_state_on_reconnect()
+        except asyncio.CancelledError:
+            return
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Auto-reconnect after manual disconnect failed for %s: %s", self.address, err
+            )
+            self.start_reconnect_loop()
 
     async def _ensure_connected(self) -> Strip:
         """Return a connected strip, reconnecting if needed."""
@@ -160,29 +378,71 @@ class MagicalLedManager:
             self._client = None
             self._strip = None
             if old_client is not None:
-                with contextlib.suppress(Exception):
-                    await old_client.disconnect()
+                self._intentional_disconnect = True
+                try:
+                    with contextlib.suppress(Exception):
+                        await old_client.disconnect()
+                finally:
+                    self._intentional_disconnect = False
 
             from bleak import BleakClient, BleakScanner
 
-            device = await BleakScanner.find_device_by_address(self.address, timeout=20)
+            device = None
+            from_ha_bluetooth = False
+            if self.hass is not None:
+                with contextlib.suppress(Exception):
+                    from homeassistant.components import bluetooth
+
+                    device = bluetooth.async_ble_device_from_address(
+                        self.hass, self.address, connectable=True
+                    )
+                    if device is not None:
+                        from_ha_bluetooth = True
+
+            if device is None:
+                device = await BleakScanner.find_device_by_address(self.address, timeout=20)
             if device is None:
                 raise ConnectionError(f"Device not found: {self.address}")
 
-            client = BleakClient(device, timeout=20, disconnected_callback=self._on_disconnect)
-            await client.connect()
+            if from_ha_bluetooth:
+                try:
+                    from bleak_retry_connector import establish_connection
+
+                    client = await establish_connection(
+                        BleakClient,
+                        device,
+                        self.name,
+                        disconnected_callback=self._on_disconnect,
+                    )
+                except ImportError:
+                    client = BleakClient(
+                        device, timeout=20, disconnected_callback=self._on_disconnect
+                    )
+                    await client.connect()
+            else:
+                client = BleakClient(device, timeout=20, disconnected_callback=self._on_disconnect)
+                await client.connect()
             try:
                 strip = Strip(client)
             except Exception:
-                with contextlib.suppress(Exception):
-                    await client.disconnect()
+                self._intentional_disconnect = True
+                try:
+                    with contextlib.suppress(Exception):
+                        await client.disconnect()
+                finally:
+                    self._intentional_disconnect = False
                 raise
 
             self._client = client
             self._strip = strip
+            self._disconnected_since = None
+            self._cancel_task("_unavailable_task")
+            self._cancel_task("_manual_reconnect_task")
+            self._cancel_task("_reconnect_task")
             if self.state is not None:
                 self.state.connected = True
                 self.state.available = True
+                self.state.reconnect_scheduled_at = None
                 self.state.reconnect_count += 1
                 self.state.last_connect_at = datetime.now(UTC).isoformat()
                 self.state.rssi = getattr(device, "rssi", None)
@@ -241,12 +501,12 @@ class MagicalLedManager:
                 self._notify()
                 return result
             except Exception as err:  # noqa: BLE001
-                state.available = False
                 state.connected = False
                 state.last_error = str(err)
                 state.last_operation = f"{operation}: error"
-                # Drop broken connection so next command reconnects.
-                await self.async_disconnect()
+                # Drop broken connection and start continuous reconnect loop.
+                await self._drop_client()
+                self.start_reconnect_loop()
                 self._notify()
                 _LOGGER.exception("Magical LED operation failed: %s", operation)
                 raise
@@ -275,7 +535,9 @@ class MagicalLedManager:
         if rgb is not None:
             target_rgb = tuple(int(c) for c in rgb)
             target_brightness = (
-                int(brightness) if brightness is not None else (state.brightness or 255)
+                int(brightness)
+                if brightness is not None
+                else (state.brightness if state.brightness is not None else 255)
             )
 
             async def _op(strip: Strip):
@@ -314,6 +576,7 @@ class MagicalLedManager:
                         brightness=target_brightness,
                         delivery="auto",
                         wire_speed=state.wire_speed,
+                        persist=state.persist_effect,
                     )
 
                 await self.async_execute(state, f"brightness {target_brightness}", _op)
@@ -351,16 +614,18 @@ class MagicalLedManager:
         library_effects: list[str],
         speed: int | None = None,
         wire_speed: int | None = None,
+        persist: bool | None = None,
     ) -> None:
         speed = speed if speed is not None else state.speed
         wire_speed = wire_speed if wire_speed is not None else state.wire_speed
+        target_persist = state.persist_effect if persist is None else persist
         if effect_name in app_effects:
             preset = app_effects[effect_name]
 
             async def _op(strip: Strip):
                 if preset == 0:
                     rgb = state.rgb or (255, 255, 255)
-                    bri = state.brightness or 255
+                    bri = state.brightness if state.brightness is not None else 255
                     await strip.set_color(*rgb, brightness=bri)
                 else:
                     await strip.set_effect(preset, brightness=state.brightness, speed=speed)
@@ -383,9 +648,13 @@ class MagicalLedManager:
                     brightness=state.brightness,
                     delivery="auto",
                     wire_speed=wire_speed,
+                    persist=target_persist,
                 )
 
-            await self.async_execute(state, f"play_effect {effect_name}", _op)
+            op_label = (
+                f"persist_effect {effect_name}" if target_persist else f"play_effect {effect_name}"
+            )
+            await self.async_execute(state, op_label, _op)
             state.is_on = True
             state.effect = effect_name
             state.wire_speed = wire_speed
@@ -422,6 +691,7 @@ class MagicalLedManager:
 
             await self.async_execute(state, f"resend {effect}", _op)
             state.is_on = True
+            self._notify()
             return
 
         if effect in APP_EFFECTS and APP_EFFECTS[effect] != 0:
@@ -432,6 +702,7 @@ class MagicalLedManager:
 
             await self.async_execute(state, f"resend {effect}", _op)
             state.is_on = True
+            self._notify()
             return
 
         rgb = state.rgb or (255, 255, 255)
@@ -445,6 +716,7 @@ class MagicalLedManager:
         state.rgb = rgb
         state.brightness = brightness
         state.effect = "Off"
+        self._notify()
 
     async def async_refresh_device_info(
         self, state: MagicalLedState, info: MagicalLedDeviceInfo
@@ -463,6 +735,7 @@ class MagicalLedManager:
 
         result = await self.async_execute(state, "play_frames", _op)
         state.is_on = True
+        self._notify()
         return result
 
     async def async_play_animation(self, state: MagicalLedState, frames, **kwargs):
@@ -471,6 +744,7 @@ class MagicalLedManager:
 
         result = await self.async_execute(state, "play_animation", _op)
         state.is_on = True
+        self._notify()
         return result
 
     async def async_store_animation(self, state: MagicalLedState, frames, **kwargs):
@@ -479,15 +753,19 @@ class MagicalLedManager:
 
         result = await self.async_execute(state, "store_animation", _op)
         state.is_on = True
+        self._notify()
         return result
 
     async def async_run_library_effect(self, state: MagicalLedState, name: str, **kwargs):
+        kwargs.setdefault("persist", state.persist_effect)
+
         async def _op(strip: Strip):
             return await strip.play_effect(name, **kwargs)
 
         result = await self.async_execute(state, f"run_library_effect {name}", _op)
         state.is_on = True
         state.effect = name
+        self._notify()
         return result
 
     async def async_store_library_effect(self, state: MagicalLedState, name: str, **kwargs):
@@ -497,6 +775,7 @@ class MagicalLedManager:
         result = await self.async_execute(state, f"store_library_effect {name}", _op)
         state.is_on = True
         state.effect = name
+        self._notify()
         return result
 
     @staticmethod

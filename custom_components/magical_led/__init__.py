@@ -32,6 +32,7 @@ from .const import (
     ATTR_FPS,
     ATTR_FRAMES,
     ATTR_OVERWRITE,
+    ATTR_PERSIST,
     ATTR_REPEAT,
     ATTR_TRANSPOSE,
     ATTR_WIRE_SPEED,
@@ -68,6 +69,7 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
 
 type MagicalLedConfigEntry = ConfigEntry[Any]
@@ -99,14 +101,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: MagicalLedConfigEntry) -
     manager.state = runtime.state
     runtime.animations = domain_data["animation_store"].animations
 
-    # Optimistic restore handled by entities via RestoreEntity; mark available unknown.
-    runtime.state.available = False
+    # Optimistic restore handled by entities via RestoreEntity; stay available during
+    # initial reconnect grace period (becomes unavailable after 15 minutes disconnected).
+    runtime.state.available = True
 
     try:
         runtime.device_info = await manager.async_probe()
         runtime.state.available = True
     except Exception:  # noqa: BLE001
-        _LOGGER.warning("Initial probe failed for %s; entities will retry on command", address)
+        _LOGGER.warning(
+            "Initial probe failed for %s; starting continuous reconnect loop", address
+        )
+        manager.start_reconnect_loop()
 
     entry.runtime_data = runtime
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -118,7 +124,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: MagicalLedConfigEntry) 
     runtime = entry.runtime_data
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        await runtime.manager.async_disconnect()
+        await runtime.manager.async_shutdown()
     if unload_ok and not hass.config_entries.async_loaded_entries(DOMAIN):
         for service in [
             SERVICE_CONNECT,
@@ -196,7 +202,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_disconnect(call: ServiceCall) -> None:
         _, runtime = _get_runtime_for_call(hass, call)
-        await runtime.manager.async_disconnect()
+        await runtime.manager.async_disconnect(manual=True)
 
     async def handle_turn_on(call: ServiceCall) -> None:
         _, runtime = _get_runtime_for_call(hass, call)
@@ -264,14 +270,15 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def handle_play_frames(call: ServiceCall) -> None:
         _, runtime = _get_runtime_for_call(hass, call)
         frames = _frames_from_call(hass, call)
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "fps": call.data.get(ATTR_FPS, 1),
             "repeat": call.data.get(ATTR_REPEAT, 1),
-            "mapping": _mapping_from_call(call),
         }
-        if ATTR_BRIGHTNESS in call.data:
+        mapping = _mapping_from_call(call)
+        if mapping is not None:
+            kwargs["mapping"] = mapping
+        if ATTR_BRIGHTNESS in call.data and call.data[ATTR_BRIGHTNESS] is not None:
             kwargs["brightness"] = call.data[ATTR_BRIGHTNESS]
-        kwargs = {k: v for k, v in kwargs.items() if v is not None}
         await runtime.manager.async_play_frames(runtime.state, frames, **kwargs)
 
     async def handle_play_animation(call: ServiceCall) -> None:
@@ -305,18 +312,21 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_run_library_effect(call: ServiceCall) -> None:
         _, runtime = _get_runtime_for_call(hass, call)
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "direction": call.data.get(ATTR_DIRECTION, "right"),
             "delivery": call.data.get(ATTR_DELIVERY, "auto"),
-            "mapping": _mapping_from_call(call),
         }
-        if ATTR_BRIGHTNESS in call.data:
+        mapping = _mapping_from_call(call)
+        if mapping is not None:
+            kwargs["mapping"] = mapping
+        if ATTR_BRIGHTNESS in call.data and call.data[ATTR_BRIGHTNESS] is not None:
             kwargs["brightness"] = call.data[ATTR_BRIGHTNESS]
         if ATTR_REPEAT in call.data:
             kwargs["repeat"] = call.data[ATTR_REPEAT]
-        if ATTR_WIRE_SPEED in call.data:
+        if ATTR_WIRE_SPEED in call.data and call.data[ATTR_WIRE_SPEED] is not None:
             kwargs["wire_speed"] = call.data[ATTR_WIRE_SPEED]
-        kwargs = {k: v for k, v in kwargs.items() if v is not None}
+        if ATTR_PERSIST in call.data:
+            kwargs["persist"] = call.data[ATTR_PERSIST]
         await runtime.manager.async_run_library_effect(runtime.state, call.data["name"], **kwargs)
 
     async def handle_store_library_effect(call: ServiceCall) -> None:
@@ -368,7 +378,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 {
                     vol.Required(ATTR_ANIMATION_NAME): cv.string,
                     vol.Required(ATTR_FRAMES): list,
-                    vol.Optional(ATTR_FPS, default=1): vol.Coerce(float),
+                    vol.Optional(ATTR_FPS, default=1): vol.All(
+                        vol.Coerce(float), vol.Range(min=0.1, max=30)
+                    ),
                     vol.Optional(ATTR_WIRE_SPEED, default=10): vol.All(
                         vol.Coerce(int), vol.Range(min=1, max=10)
                     ),
@@ -395,7 +407,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 {
                     vol.Exclusive(ATTR_FRAMES, "source"): list,
                     vol.Exclusive(ATTR_ANIMATION_NAME, "source"): cv.string,
-                    vol.Optional(ATTR_FPS, default=1): vol.Coerce(float),
+                    vol.Optional(ATTR_FPS, default=1): vol.All(
+                        vol.Coerce(float), vol.Range(min=0.1, max=30)
+                    ),
                     vol.Optional(ATTR_REPEAT, default=1): vol.Any(
                         None, vol.All(vol.Coerce(int), vol.Range(min=1))
                     ),
@@ -469,6 +483,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
                     vol.Optional(ATTR_BRIGHTNESS): vol.All(
                         vol.Coerce(int), vol.Range(min=0, max=255)
                     ),
+                    vol.Optional(ATTR_PERSIST): cv.boolean,
                     **mapping_schema,
                     **target_schema,
                 }

@@ -35,6 +35,10 @@ class MagicalLedConnectedBinarySensor(MagicalLedEntity, BinarySensorEntity):
         self._attr_unique_id = f"{entry_id}_connected"
 
     @property
+    def available(self) -> bool:
+        return True
+
+    @property
     def is_on(self) -> bool | None:
         return self.runtime.state.connected
 
@@ -46,4 +50,5 @@ class MagicalLedConnectedBinarySensor(MagicalLedEntity, BinarySensorEntity):
             "reconnect_count": state.reconnect_count,
             "last_connect_at": state.last_connect_at,
             "last_disconnect_at": state.last_disconnect_at,
+            "reconnect_scheduled_at": state.reconnect_scheduled_at,
         }

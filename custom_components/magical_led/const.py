@@ -10,6 +10,11 @@ CONF_ALLOW_PERSISTENT_STORE = "allow_persistent_store"
 
 DEFAULT_ALLOW_PERSISTENT_STORE = False
 
+# Reconnect / availability timings (seconds)
+RECONNECT_RETRY_INTERVAL = 15.0
+RECONNECT_UNAVAILABLE_TIMEOUT = 15 * 60  # 15 minutes
+MANUAL_DISCONNECT_RECONNECT_DELAY = 10 * 60  # 10 minutes
+
 # Service names
 SERVICE_CONNECT = "connect"
 SERVICE_DISCONNECT = "disconnect"
@@ -38,6 +43,7 @@ ATTR_REPEAT = "repeat"
 ATTR_BRIGHTNESS = "brightness"
 ATTR_WIRE_SPEED = "wire_speed"
 ATTR_OVERWRITE = "overwrite"
+ATTR_PERSIST = "persist"
 ATTR_DIRECTION = "direction"
 ATTR_DELIVERY = "delivery"
 ATTR_TRANSPOSE = "transpose"
