@@ -49,21 +49,25 @@ class MagicalLedSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         speed = int(value)
-        effect = self.runtime.state.effect
-        from .const import APP_EFFECTS, get_library_effects
-
-        if effect in APP_EFFECTS and APP_EFFECTS[effect] != 0:
-            # Re-apply active app effect with the new speed so it takes effect immediately.
-            await self.runtime.manager.async_set_effect(
-                self.runtime.state,
-                effect,
-                app_effects=APP_EFFECTS,
-                library_effects=get_library_effects(),
-                speed=speed,
-            )
-        else:
-            await self.runtime.manager.async_set_speed(self.runtime.state, speed)
+        self.runtime.state.speed = speed
         self.async_write_ha_state()
+
+        async def _apply() -> None:
+            effect = self.runtime.state.effect
+            from .const import APP_EFFECTS, get_library_effects
+
+            if effect in APP_EFFECTS and APP_EFFECTS[effect] != 0:
+                await self.runtime.manager.async_set_effect(
+                    self.runtime.state,
+                    effect,
+                    app_effects=APP_EFFECTS,
+                    library_effects=get_library_effects(),
+                    speed=speed,
+                )
+            else:
+                await self.runtime.manager.async_set_speed(self.runtime.state, speed)
+
+        self.runtime.manager.schedule_debounced("speed", _apply)
 
 
 class MagicalLedWireSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
@@ -104,17 +108,20 @@ class MagicalLedWireSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
     async def async_set_native_value(self, value: float) -> None:
         wire_speed = self._ui_to_device(int(value))
         self.runtime.state.wire_speed = wire_speed
-        # Buffered library effects run autonomously on controller; re-run to apply new speed.
-        effect = self.runtime.state.effect
-        from .const import APP_EFFECTS, get_library_effects
-
-        library_effects = get_library_effects()
-        if effect in library_effects:
-            await self.runtime.manager.async_set_effect(
-                self.runtime.state,
-                effect,
-                app_effects=APP_EFFECTS,
-                library_effects=library_effects,
-                wire_speed=wire_speed,
-            )
         self.async_write_ha_state()
+
+        async def _apply() -> None:
+            effect = self.runtime.state.effect
+            from .const import APP_EFFECTS, get_library_effects
+
+            library_effects = get_library_effects()
+            if effect in library_effects:
+                await self.runtime.manager.async_set_effect(
+                    self.runtime.state,
+                    effect,
+                    app_effects=APP_EFFECTS,
+                    library_effects=library_effects,
+                    wire_speed=wire_speed,
+                )
+
+        self.runtime.manager.schedule_debounced("wire_speed", _apply)

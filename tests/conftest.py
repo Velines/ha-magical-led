@@ -77,6 +77,8 @@ def mock_manager(mock_device_info):
     manager.async_select_controller_animation = AsyncMock()
     manager.async_select_controller_image = AsyncMock()
     manager.set_orientation = MagicMock()
+    manager.async_start_bluetooth_callback = MagicMock()
+    manager.schedule_debounced = MagicMock()
     manager.start_reconnect_loop = MagicMock()
     manager.add_listener = MagicMock(return_value=lambda: None)
     manager.build_mapping = MagicMock(return_value=None)

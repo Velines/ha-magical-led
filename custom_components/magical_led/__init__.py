@@ -110,6 +110,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MagicalLedConfigEntry) -
     )
     runtime = MagicalLedRuntimeData(manager=manager)
     manager.state = runtime.state
+    manager.async_start_bluetooth_callback()
     runtime.animations = domain_data["animation_store"].animations
 
     async def _options_updated(hass_obj: HomeAssistant, updated_entry: MagicalLedConfigEntry):

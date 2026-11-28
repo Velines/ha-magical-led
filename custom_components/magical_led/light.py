@@ -109,6 +109,18 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
             return
         if rgb is not None:
             rgb = tuple(int(c) for c in rgb)
+        # Debounce brightness-only slider drags while the light is already on.
+        if brightness is not None and rgb is None and self.runtime.state.is_on:
+            self.runtime.state.brightness = int(brightness)
+            self.async_write_ha_state()
+
+            async def _apply() -> None:
+                await self.runtime.manager.async_set_light(
+                    self.runtime.state, on=True, brightness=int(brightness), rgb=None
+                )
+
+            self.runtime.manager.schedule_debounced("brightness", _apply)
+            return
         await self.runtime.manager.async_set_light(
             self.runtime.state, on=True, brightness=brightness, rgb=rgb
         )

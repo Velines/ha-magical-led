@@ -19,6 +19,7 @@ from .const import (
     RECONNECT_OFFLINE_RETRY_INTERVAL,
     RECONNECT_RETRY_INTERVAL,
     RECONNECT_UNAVAILABLE_TIMEOUT,
+    SLIDER_DEBOUNCE_SECONDS,
     get_library_effects,
 )
 
@@ -97,6 +98,7 @@ class MagicalLedManager:
         offline_retry_interval: float = RECONNECT_OFFLINE_RETRY_INTERVAL,
         unavailable_timeout: float = RECONNECT_UNAVAILABLE_TIMEOUT,
         manual_reconnect_delay: float = MANUAL_DISCONNECT_RECONNECT_DELAY,
+        debounce_seconds: float = SLIDER_DEBOUNCE_SECONDS,
     ) -> None:
         self.hass = hass
         self.address = address
@@ -112,14 +114,79 @@ class MagicalLedManager:
         self._offline_retry_interval = offline_retry_interval
         self._unavailable_timeout = unavailable_timeout
         self._manual_reconnect_delay = manual_reconnect_delay
+        self._debounce_seconds = debounce_seconds
         self._reconnect_task: asyncio.Task | None = None
         self._manual_reconnect_task: asyncio.Task | None = None
         self._unavailable_task: asyncio.Task | None = None
         self._live_task: asyncio.Task | None = None
+        self._debounced_tasks: dict[str, asyncio.Task] = {}
+        self._reconnect_event = asyncio.Event()
+        self._bt_unsub: callable | None = None
         self._disconnected_since: float | None = None
         self._intentional_disconnect = False
         self._stopped = False
         self.default_mapping = FrameMapping()
+
+    def async_start_bluetooth_callback(self) -> None:
+        """Listen for passive BLE advertisements from this device for instant reconnect."""
+        if self.hass is None or self._bt_unsub is not None:
+            return
+        try:
+            from homeassistant.components import bluetooth
+            from homeassistant.components.bluetooth import (
+                BluetoothCallbackMatcher,
+                BluetoothScanningMode,
+            )
+
+            self._bt_unsub = bluetooth.async_register_callback(
+                self.hass,
+                self._on_bluetooth_advertisement,
+                BluetoothCallbackMatcher(address=self.address, connectable=True),
+                BluetoothScanningMode.PASSIVE,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("HA bluetooth advertisement callback unavailable: %s", err)
+
+    def _on_bluetooth_advertisement(self, service_info: Any, _change: Any) -> None:
+        """Handle a passive BLE advertisement from our device."""
+        if self._stopped:
+            return
+        rssi = getattr(service_info, "rssi", None)
+        if self.state is not None and rssi is not None and self.state.rssi != rssi:
+            self.state.rssi = rssi
+            self._notify()
+        # Ignore while connected or during a manual 10-minute disconnect pause.
+        if self._client is not None and self._client.is_connected:
+            return
+        if self._manual_reconnect_task is not None and not self._manual_reconnect_task.done():
+            return
+        _LOGGER.debug("Saw BLE advertisement from %s; triggering reconnect", self.address)
+        self._reconnect_event.set()
+        self.start_reconnect_loop()
+
+    def schedule_debounced(self, key: str, coro_factory) -> asyncio.Task:
+        """Debounce rapid slider changes by coalescing calls under the same key."""
+        existing = self._debounced_tasks.pop(key, None)
+        if existing is not None and not existing.done():
+            existing.cancel()
+
+        async def _runner() -> None:
+            try:
+                if self._debounce_seconds > 0:
+                    await asyncio.sleep(self._debounce_seconds)
+                if not self._stopped:
+                    await coro_factory()
+            except asyncio.CancelledError:
+                return
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Debounced task %s failed: %s", key, err)
+            finally:
+                if self._debounced_tasks.get(key) is asyncio.current_task():
+                    self._debounced_tasks.pop(key, None)
+
+        task = self._create_task(_runner(), f"magical_led_debounce_{key}_{self.address}")
+        self._debounced_tasks[key] = task
+        return task
 
     def set_orientation(
         self, *, flip_x: bool = False, flip_y: bool = False, transpose: bool = False
@@ -165,6 +232,11 @@ class MagicalLedManager:
             if task is not None and not task.done() and task is not current:
                 task.cancel()
                 tasks.append(task)
+        for task in list(self._debounced_tasks.values()):
+            if not task.done() and task is not current:
+                task.cancel()
+                tasks.append(task)
+        self._debounced_tasks.clear()
         for task in tasks:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -224,6 +296,10 @@ class MagicalLedManager:
     async def async_shutdown(self) -> None:
         """Stop all background reconnect tasks and disconnect cleanly."""
         self._stopped = True
+        if self._bt_unsub is not None:
+            with contextlib.suppress(Exception):
+                self._bt_unsub()
+            self._bt_unsub = None
         await self._cancel_all_tasks()
         await self._drop_client()
         if self.state is not None:
@@ -368,29 +444,50 @@ class MagicalLedManager:
                 "Failed to re-send stored state after reconnect for %s: %s", self.address, err
             )
 
+    def _has_ha_bluetooth_device(self) -> bool:
+        """Return True if HA Bluetooth currently sees a connectable advertisement."""
+        if self.hass is None:
+            return True
+        try:
+            from homeassistant.components import bluetooth
+
+            return (
+                bluetooth.async_ble_device_from_address(
+                    self.hass, self.address, connectable=True
+                )
+                is not None
+            )
+        except Exception:  # noqa: BLE001
+            return True
+
     async def _reconnect_loop(self) -> None:
-        """Continuously try to reconnect until connected or shut down."""
+        """Continuously try to reconnect, waking immediately on BLE advertisements."""
         while not self._stopped:
             if self._client is not None and self._client.is_connected:
                 return
-            try:
-                await self._ensure_connected()
-                _LOGGER.info("Reconnected to Magical LED %s", self.address)
-                await self._maybe_resend_state_on_reconnect()
-                return
-            except asyncio.CancelledError:
-                return
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Reconnect attempt failed for %s: %s", self.address, err)
-                if (
-                    self._disconnected_since is not None
-                    and monotonic() - self._disconnected_since >= self._unavailable_timeout
-                    and self.state is not None
-                    and self.state.available
-                ):
-                    self.state.available = False
-                    self.state.last_operation = "disconnected: unavailable"
-                    self._notify()
+            self._reconnect_event.clear()
+            # When HA Bluetooth callback is active and the device isn't advertising,
+            # skip a wasted active scan and wait for an advertisement or fallback timer.
+            should_attempt = self._bt_unsub is None or self._has_ha_bluetooth_device()
+            if should_attempt:
+                try:
+                    await self._ensure_connected()
+                    _LOGGER.info("Reconnected to Magical LED %s", self.address)
+                    await self._maybe_resend_state_on_reconnect()
+                    return
+                except asyncio.CancelledError:
+                    return
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Reconnect attempt failed for %s: %s", self.address, err)
+            if (
+                self._disconnected_since is not None
+                and monotonic() - self._disconnected_since >= self._unavailable_timeout
+                and self.state is not None
+                and self.state.available
+            ):
+                self.state.available = False
+                self.state.last_operation = "disconnected: unavailable"
+                self._notify()
             retry_delay = self._retry_interval
             if (
                 self.state is not None
@@ -399,7 +496,9 @@ class MagicalLedManager:
             ):
                 retry_delay = self._offline_retry_interval
             try:
-                await asyncio.sleep(retry_delay)
+                await asyncio.wait_for(self._reconnect_event.wait(), timeout=retry_delay)
+            except TimeoutError:
+                continue
             except asyncio.CancelledError:
                 return
 

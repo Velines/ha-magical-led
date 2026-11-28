@@ -335,3 +335,64 @@ async def test_restore_unavailable_across_reboot(hass, mock_config_entry, mock_m
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_advertisement_triggers_instant_reconnect_and_respects_manual_pause() -> None:
+    """BLE advertisement wakes reconnect immediately and updates RSSI, unless manually paused."""
+    manager = MagicalLedManager(
+        None,
+        "AA:BB:CC:DD:EE:FF",
+        "Test LED",
+        retry_interval=60.0,
+        unavailable_timeout=10.0,
+        manual_reconnect_delay=60.0,
+    )
+    state = MagicalLedState(available=True, connected=False)
+    manager.state = state
+
+    reconnected = asyncio.Event()
+
+    async def fake_ensure_connected():
+        manager._client = MagicMock(is_connected=True)
+        manager._strip = MagicMock()
+        state.connected = True
+        state.available = True
+        reconnected.set()
+        return manager._strip
+
+    manager._ensure_connected = AsyncMock(side_effect=fake_ensure_connected)
+
+    # During manual disconnect pause, advertisements update RSSI but do NOT reconnect.
+    await manager.async_disconnect(manual=True)
+    manager._on_bluetooth_advertisement(MagicMock(rssi=-55), None)
+    await asyncio.sleep(0.02)
+    assert state.rssi == -55
+    assert not reconnected.is_set()
+
+    # Cancel manual pause; next advertisement triggers immediate reconnect (well before 60s).
+    manager._cancel_task("_manual_reconnect_task")
+    manager._on_bluetooth_advertisement(MagicMock(rssi=-48), None)
+    await asyncio.wait_for(reconnected.wait(), timeout=1.0)
+    assert state.connected is True
+    assert state.rssi == -48
+    await manager.async_shutdown()
+
+
+async def test_slider_debouncing_coalesces_rapid_updates() -> None:
+    """Rapid debounced calls cancel earlier ones and only run the final value."""
+    manager = MagicalLedManager(
+        None, "AA:BB:CC:DD:EE:FF", "Test LED", debounce_seconds=0.03
+    )
+    applied: list[int] = []
+    done = asyncio.Event()
+
+    for val in (10, 20, 30, 40, 50):
+        async def _op(v=val):
+            applied.append(v)
+            done.set()
+
+        manager.schedule_debounced("speed", _op)
+
+    await asyncio.wait_for(done.wait(), timeout=1.0)
+    assert applied == [50]
+    await manager.async_shutdown()
