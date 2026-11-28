@@ -165,3 +165,35 @@ async def test_sync_clock_schedule_and_saved_animation_select(
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_ensure_connected_syncs_clock_on_each_connect() -> None:
+    """Connecting syncs the controller wall clock once per new BLE connection."""
+    manager = MagicalLedManager(None, "AA:BB:CC:DD:EE:FF", "Test LED")
+    manager.state = MagicalLedState()
+
+    fake_device = MagicMock(rssi=-60)
+    fake_client = MagicMock(is_connected=True)
+    fake_client.connect = AsyncMock()
+    fake_client.disconnect = AsyncMock()
+    fake_strip = MagicMock()
+    fake_strip.sync_clock = AsyncMock()
+
+    with (
+        patch("bleak.BleakScanner.find_device_by_address", AsyncMock(return_value=fake_device)),
+        patch("bleak.BleakClient", return_value=fake_client),
+        patch("custom_components.magical_led.manager.Strip", return_value=fake_strip),
+    ):
+        await manager._ensure_connected()
+        fake_strip.sync_clock.assert_awaited_once()
+
+        # Reusing the existing connection should not re-sync
+        await manager._ensure_connected()
+        fake_strip.sync_clock.assert_awaited_once()
+
+        # After disconnect, reconnecting should sync the clock again
+        await manager.async_disconnect()
+        await manager._ensure_connected()
+        assert fake_strip.sync_clock.await_count == 2
+
+    await manager.async_shutdown()

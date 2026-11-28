@@ -460,6 +460,11 @@ class MagicalLedManager:
             self._cancel_task("_unavailable_task")
             self._cancel_task("_manual_reconnect_task")
             self._cancel_task("_reconnect_task")
+            if hasattr(strip, "sync_clock"):
+                try:
+                    await strip.sync_clock()
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Clock sync on connect failed for %s: %s", self.address, err)
             if self.state is not None:
                 self.state.connected = True
                 self.state.available = True
