@@ -73,6 +73,7 @@ def mock_manager(mock_device_info):
     manager.async_shutdown = AsyncMock()
     manager.async_sync_clock = AsyncMock()
     manager.async_set_schedule = AsyncMock()
+    manager.async_update_schedule = AsyncMock()
     manager.start_reconnect_loop = MagicMock()
     manager.add_listener = MagicMock(return_value=lambda: None)
     manager.build_mapping = MagicMock(return_value=None)

@@ -811,6 +811,61 @@ class MagicalLedManager:
         info.schedule = schedule.to_dict()
         self._notify()
 
+    async def async_update_schedule(
+        self,
+        state: MagicalLedState,
+        info: MagicalLedDeviceInfo,
+        *,
+        on_enabled: bool | None = None,
+        on_time: tuple[int, int] | None = None,
+        on_days: int | None = None,
+        off_enabled: bool | None = None,
+        off_time: tuple[int, int] | None = None,
+        off_days: int | None = None,
+        sync_clock: bool = False,
+    ):
+        """Update one or more fields of the controller's weekly schedule and write SCHD."""
+        from magical_led import Schedule, ScheduleRule
+
+        current = info.schedule or {}
+        cur_on = current.get("on", {})
+        cur_off = current.get("off", {})
+
+        new_on_enabled = (
+            bool(cur_on.get("enabled", False)) if on_enabled is None else bool(on_enabled)
+        )
+        new_off_enabled = (
+            bool(cur_off.get("enabled", False)) if off_enabled is None else bool(off_enabled)
+        )
+        new_on_days = (
+            int(cur_on.get("days_mask", 0)) if on_days is None else int(on_days)
+        )
+        new_off_days = (
+            int(cur_off.get("days_mask", 0)) if off_days is None else int(off_days)
+        )
+        if new_on_enabled and new_on_days == 0 and on_days is None:
+            new_on_days = 0x7F
+        if new_off_enabled and new_off_days == 0 and off_days is None:
+            new_off_days = 0x7F
+
+        new_on_h, new_on_m = (
+            (int(cur_on.get("hour", 0)), int(cur_on.get("minute", 0)))
+            if on_time is None
+            else on_time
+        )
+        new_off_h, new_off_m = (
+            (int(cur_off.get("hour", 0)), int(cur_off.get("minute", 0)))
+            if off_time is None
+            else off_time
+        )
+
+        sched = Schedule(
+            on=ScheduleRule(new_on_enabled, new_on_days, new_on_h, new_on_m),
+            off=ScheduleRule(new_off_enabled, new_off_days, new_off_h, new_off_m),
+        )
+        await self.async_set_schedule(state, info, sched, sync_clock=sync_clock)
+        return sched
+
     async def async_play_animation(self, state: MagicalLedState, frames, **kwargs):
         async def _op(strip: Strip):
             return await strip.play_animation(frames, **kwargs)
