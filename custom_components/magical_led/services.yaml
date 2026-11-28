@@ -407,3 +407,69 @@ resend_state:
       selector:
         device:
           integration: magical_led
+
+sync_clock:
+  name: Sync clock
+  description: Sync the controller's wall clock (TIME) to Home Assistant local time.
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led
+
+set_schedule:
+  name: Set schedule
+  description: Configure the controller's built-in weekly on/off timer schedule (SCHD).
+  fields:
+    on_enabled:
+      required: false
+      default: false
+      selector:
+        boolean:
+    on_time:
+      required: false
+      description: 24-hour time HH:MM for scheduled power-on.
+      selector:
+        text:
+    on_days:
+      required: false
+      description: Weekdays (e.g. "weekdays", "daily", "mon,wed,fri").
+      selector:
+        text:
+    off_enabled:
+      required: false
+      default: false
+      selector:
+        boolean:
+    off_time:
+      required: false
+      description: 24-hour time HH:MM for scheduled power-off.
+      selector:
+        text:
+    off_days:
+      required: false
+      description: Weekdays (e.g. "weekdays", "daily", "mon,wed,fri").
+      selector:
+        text:
+    sync_clock:
+      required: false
+      default: false
+      description: Also send TIME before SCHD.
+      selector:
+        boolean:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: magical_led
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: magical_led

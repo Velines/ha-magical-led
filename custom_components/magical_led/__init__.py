@@ -50,8 +50,10 @@ from .const import (
     SERVICE_RESEND_STATE,
     SERVICE_RUN_LIBRARY_EFFECT,
     SERVICE_SAVE_CUSTOM_ANIMATION,
+    SERVICE_SET_SCHEDULE,
     SERVICE_STORE_ANIMATION,
     SERVICE_STORE_LIBRARY_EFFECT,
+    SERVICE_SYNC_CLOCK,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     SIGNAL_ANIMATIONS_UPDATED,
@@ -140,6 +142,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: MagicalLedConfigEntry) 
             SERVICE_RUN_LIBRARY_EFFECT,
             SERVICE_STORE_LIBRARY_EFFECT,
             SERVICE_REFRESH_DEVICE_INFO,
+            SERVICE_SYNC_CLOCK,
+            SERVICE_SET_SCHEDULE,
         ]:
             if hass.services.has_service(DOMAIN, service):
                 hass.services.async_remove(DOMAIN, service)
@@ -194,6 +198,49 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def handle_refresh(call: ServiceCall) -> None:
         entry, runtime = _get_runtime_for_call(hass, call)
         await runtime.manager.async_refresh_device_info(runtime.state, runtime.device_info)
+        async_dispatcher_send(hass, f"{DOMAIN}_{entry.entry_id}_device_info")
+
+    async def handle_sync_clock(call: ServiceCall) -> None:
+        _, runtime = _get_runtime_for_call(hass, call)
+        await runtime.manager.async_sync_clock(runtime.state)
+
+    async def handle_set_schedule(call: ServiceCall) -> None:
+        from magical_led import Schedule, ScheduleRule, weekday_mask
+
+        entry, runtime = _get_runtime_for_call(hass, call)
+
+        def _parse_hhmm(value: str) -> tuple[int, int]:
+            parts = value.strip().split(":")
+            if len(parts) < 2:
+                raise HomeAssistantError(f"Expected HH:MM time, got {value!r}")
+            return int(parts[0]), int(parts[1])
+
+        on_enabled = bool(call.data.get("on_enabled", False))
+        off_enabled = bool(call.data.get("off_enabled", False))
+        on_hour, on_min = _parse_hhmm(call.data["on_time"]) if call.data.get("on_time") else (0, 0)
+        off_hour, off_min = (
+            _parse_hhmm(call.data["off_time"]) if call.data.get("off_time") else (0, 0)
+        )
+        on_days = (
+            weekday_mask(call.data["on_days"])
+            if call.data.get("on_days") is not None
+            else (0x7F if on_enabled else 0)
+        )
+        off_days = (
+            weekday_mask(call.data["off_days"])
+            if call.data.get("off_days") is not None
+            else (0x7F if off_enabled else 0)
+        )
+        sched = Schedule(
+            on=ScheduleRule(on_enabled, on_days, on_hour, on_min),
+            off=ScheduleRule(off_enabled, off_days, off_hour, off_min),
+        )
+        await runtime.manager.async_set_schedule(
+            runtime.state,
+            runtime.device_info,
+            sched,
+            sync_clock=bool(call.data.get("sync_clock", False)),
+        )
         async_dispatcher_send(hass, f"{DOMAIN}_{entry.entry_id}_device_info")
 
     async def handle_connect(call: ServiceCall) -> None:
@@ -358,7 +405,31 @@ def _async_register_services(hass: HomeAssistant) -> None:
     target_only_schema = vol.Schema({**target_schema})
 
     if not hass.services.has_service(DOMAIN, SERVICE_REFRESH_DEVICE_INFO):
-        hass.services.async_register(DOMAIN, SERVICE_REFRESH_DEVICE_INFO, handle_refresh, schema=target_only_schema)
+        hass.services.async_register(
+            DOMAIN, SERVICE_REFRESH_DEVICE_INFO, handle_refresh, schema=target_only_schema
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_SYNC_CLOCK):
+        hass.services.async_register(
+            DOMAIN, SERVICE_SYNC_CLOCK, handle_sync_clock, schema=target_only_schema
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_SCHEDULE):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_SCHEDULE,
+            handle_set_schedule,
+            schema=vol.Schema(
+                {
+                    vol.Optional("on_enabled", default=False): cv.boolean,
+                    vol.Optional("on_time"): cv.string,
+                    vol.Optional("on_days"): vol.Any(cv.string, int, [vol.Any(cv.string, int)]),
+                    vol.Optional("off_enabled", default=False): cv.boolean,
+                    vol.Optional("off_time"): cv.string,
+                    vol.Optional("off_days"): vol.Any(cv.string, int, [vol.Any(cv.string, int)]),
+                    vol.Optional("sync_clock", default=False): cv.boolean,
+                    **target_schema,
+                }
+            ),
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_CONNECT):
         hass.services.async_register(DOMAIN, SERVICE_CONNECT, handle_connect, schema=target_only_schema)
     if not hass.services.has_service(DOMAIN, SERVICE_DISCONNECT):

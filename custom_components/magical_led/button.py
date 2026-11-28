@@ -17,6 +17,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
     async_add_entities(
         [
             MagicalLedRefreshButton(runtime, entry.entry_id, address, name),
+            MagicalLedSyncClockButton(runtime, entry.entry_id, address, name),
             MagicalLedConnectButton(runtime, entry.entry_id, address, name),
             MagicalLedDisconnectButton(runtime, entry.entry_id, address, name),
             MagicalLedTurnOnButton(runtime, entry.entry_id, address, name),
@@ -42,6 +43,21 @@ class MagicalLedRefreshButton(MagicalLedEntity, ButtonEntity):
             self.runtime.state, self.runtime.device_info
         )
         async_dispatcher_send(self.hass, f"{DOMAIN}_{self._entry_id}_device_info")
+
+
+class MagicalLedSyncClockButton(MagicalLedEntity, ButtonEntity):
+    """Button to sync controller wall clock to Home Assistant local time."""
+
+    _attr_name = "Sync clock"
+    _attr_icon = "mdi:clock-sync"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, runtime, entry_id, address, name) -> None:
+        super().__init__(runtime, entry_id, address, name)
+        self._attr_unique_id = f"{entry_id}_sync_clock"
+
+    async def async_press(self) -> None:
+        await self.runtime.manager.async_sync_clock(self.runtime.state)
 
 
 class MagicalLedConnectButton(MagicalLedEntity, ButtonEntity):

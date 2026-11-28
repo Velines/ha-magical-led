@@ -15,10 +15,10 @@ from magical_led.frames import FrameMapping
 
 from .const import (
     APP_EFFECTS,
-    LIBRARY_EFFECTS,
     MANUAL_DISCONNECT_RECONNECT_DELAY,
     RECONNECT_RETRY_INTERVAL,
     RECONNECT_UNAVAILABLE_TIMEOUT,
+    get_library_effects,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +52,8 @@ class MagicalLedDeviceInfo:
     """Device metadata read from controller."""
 
     version: str | None = None
+    spi_version: int | None = None
+    ota_version: int | None = None
     reported_type: str | None = None
     width: int | None = None
     height: int | None = None
@@ -59,6 +61,7 @@ class MagicalLedDeviceInfo:
     temporary_buffer_verified: bool | None = None
     persistent_save_verified: bool | None = None
     startup_speed_retained: bool | None = None
+    schedule: dict[str, Any] | None = None
 
     @property
     def grid_size(self) -> str | None:
@@ -105,6 +108,7 @@ class MagicalLedManager:
         self._reconnect_task: asyncio.Task | None = None
         self._manual_reconnect_task: asyncio.Task | None = None
         self._unavailable_task: asyncio.Task | None = None
+        self._live_task: asyncio.Task | None = None
         self._disconnected_since: float | None = None
         self._intentional_disconnect = False
         self._stopped = False
@@ -120,10 +124,26 @@ class MagicalLedManager:
         if task is not None and not task.done() and task is not asyncio.current_task():
             task.cancel()
 
+    async def _cancel_live_task(self) -> None:
+        """Cancel any active continuous live-streaming task before running a new command."""
+        task = self._live_task
+        current = asyncio.current_task()
+        if task is not None and not task.done() and task is not current:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        if task is not current:
+            self._live_task = None
+
     async def _cancel_all_tasks(self) -> None:
         current = asyncio.current_task()
         tasks: list[asyncio.Task] = []
-        for attr in ("_reconnect_task", "_manual_reconnect_task", "_unavailable_task"):
+        for attr in (
+            "_reconnect_task",
+            "_manual_reconnect_task",
+            "_unavailable_task",
+            "_live_task",
+        ):
             task: asyncio.Task | None = getattr(self, attr)
             setattr(self, attr, None)
             if task is not None and not task.done() and task is not current:
@@ -184,6 +204,7 @@ class MagicalLedManager:
         self._cancel_task("_reconnect_task")
         self._cancel_task("_unavailable_task")
         self._cancel_task("_manual_reconnect_task")
+        await self._cancel_live_task()
         self._disconnected_since = None
         await self._drop_client()
         if self.state is not None:
@@ -484,11 +505,29 @@ class MagicalLedManager:
                 info.pixel_count = caps.width * caps.height
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Failed to read storage capabilities: %s", err)
+        if hasattr(strip, "read_version_info"):
+            try:
+                ver_info = await strip.read_version_info(timeout=5)
+                info.spi_version = ver_info.spi
+                info.ota_version = ver_info.ota
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Failed to read VER notification: %s", err)
+        if hasattr(strip, "read_schedule"):
+            try:
+                sched = await strip.read_schedule(timeout=5)
+                info.schedule = sched.to_dict()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Failed to read schedule: %s", err)
         return info
 
-    async def async_execute(self, state: MagicalLedState, operation: str, func, *args, **kwargs):
+    async def async_execute(
+        self, state: MagicalLedState, operation: str, func, *args, is_live: bool = False, **kwargs
+    ):
         """Execute a command against the strip with locking and state updates."""
+        await self._cancel_live_task()
         async with self._lock:
+            if is_live:
+                self._live_task = asyncio.current_task()
             state.last_operation = operation
             state.last_error = None
             self._notify()
@@ -500,6 +539,10 @@ class MagicalLedManager:
                 state.last_operation = f"{operation}: ok"
                 self._notify()
                 return result
+            except asyncio.CancelledError:
+                state.last_operation = f"{operation}: stopped"
+                self._notify()
+                raise
             except Exception as err:  # noqa: BLE001
                 state.connected = False
                 state.last_error = str(err)
@@ -510,6 +553,9 @@ class MagicalLedManager:
                 self._notify()
                 _LOGGER.exception("Magical LED operation failed: %s", operation)
                 raise
+            finally:
+                if is_live and self._live_task is asyncio.current_task():
+                    self._live_task = None
 
     async def async_set_power(self, state: MagicalLedState, on: bool) -> None:
         async def _op(strip: Strip):
@@ -568,7 +614,8 @@ class MagicalLedManager:
                 self._notify()
                 return
 
-            if effect in LIBRARY_EFFECTS:
+            library_effects = get_library_effects()
+            if effect in library_effects:
 
                 async def _op(strip: Strip):
                     return await strip.play_effect(
@@ -594,7 +641,7 @@ class MagicalLedManager:
             state.is_on = True
             state.brightness = target_brightness
             state.rgb = target_rgb
-            if state.effect not in APP_EFFECTS and state.effect not in LIBRARY_EFFECTS:
+            if state.effect not in APP_EFFECTS and state.effect not in library_effects:
                 state.effect = "Off"
             self._notify()
             return
@@ -679,7 +726,7 @@ class MagicalLedManager:
             return
 
         effect = state.effect
-        if effect in LIBRARY_EFFECTS:
+        if effect in get_library_effects():
 
             async def _op(strip: Strip):
                 return await strip.play_effect(
@@ -733,10 +780,31 @@ class MagicalLedManager:
         async def _op(strip: Strip):
             return await strip.play_frames(frames, **kwargs)
 
-        result = await self.async_execute(state, "play_frames", _op)
+        result = await self.async_execute(state, "play_frames", _op, is_live=True)
         state.is_on = True
         self._notify()
         return result
+
+    async def async_sync_clock(self, state: MagicalLedState, local=None) -> None:
+        async def _op(strip: Strip):
+            await strip.sync_clock(local=local)
+
+        await self.async_execute(state, "sync_clock", _op)
+
+    async def async_set_schedule(
+        self,
+        state: MagicalLedState,
+        info: MagicalLedDeviceInfo,
+        schedule,
+        *,
+        sync_clock: bool = False,
+    ) -> None:
+        async def _op(strip: Strip):
+            await strip.set_schedule(schedule, sync_clock=sync_clock)
+
+        await self.async_execute(state, "set_schedule", _op)
+        info.schedule = schedule.to_dict()
+        self._notify()
 
     async def async_play_animation(self, state: MagicalLedState, frames, **kwargs):
         async def _op(strip: Strip):

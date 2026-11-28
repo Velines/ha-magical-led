@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
@@ -36,5 +37,6 @@ class MagicalLedEntity(Entity):
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(self.runtime.manager.add_listener(self._handle_update))
 
+    @callback
     def _handle_update(self) -> None:
         self.async_write_ha_state()

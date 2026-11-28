@@ -29,6 +29,8 @@ SERVICE_DELETE_CUSTOM_ANIMATION = "delete_custom_animation"
 SERVICE_RUN_LIBRARY_EFFECT = "run_library_effect"
 SERVICE_STORE_LIBRARY_EFFECT = "store_library_effect"
 SERVICE_REFRESH_DEVICE_INFO = "refresh_device_info"
+SERVICE_SYNC_CLOCK = "sync_clock"
+SERVICE_SET_SCHEDULE = "set_schedule"
 
 # Storage
 STORAGE_VERSION = 1
@@ -54,7 +56,23 @@ ATTR_MAPPING = "mapping"
 SIGNAL_DEVICE_INFO_UPDATED = f"{DOMAIN}_device_info_updated"
 SIGNAL_ANIMATIONS_UPDATED = f"{DOMAIN}_animations_updated"
 
-LIBRARY_EFFECTS = ["XMAS 01", "XMAS 02", "XMAS 01 static", "XMAS 02 static"]
+DEFAULT_LIBRARY_EFFECTS = ["XMAS 01", "XMAS 02", "XMAS 01 static", "XMAS 02 static"]
+
+
+def get_library_effects() -> list[str]:
+    """Return available library effects dynamically from py-magical-led."""
+    try:
+        from magical_led import list_effects
+
+        effects = [e.name for e in list_effects()]
+        if effects:
+            return effects
+    except Exception:  # noqa: BLE001
+        pass
+    return list(DEFAULT_LIBRARY_EFFECTS)
+
+
+LIBRARY_EFFECTS = get_library_effects()
 APP_EFFECTS = {
     "Off": 0,
     "Flashing": 1,

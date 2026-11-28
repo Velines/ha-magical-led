@@ -72,6 +72,14 @@
     "disconnect": {
       "name": "Disconnect (10 min)",
       "description": "Explicitly disconnect BLE connection from the device. Note: disconnect only disconnects for 10 minutes, after which the integration automatically reconnects."
+    },
+    "sync_clock": {
+      "name": "Sync clock",
+      "description": "Sync the controller wall clock to Home Assistant local time."
+    },
+    "set_schedule": {
+      "name": "Set schedule",
+      "description": "Configure the controller weekly on/off timer schedule."
     }
   }
 }

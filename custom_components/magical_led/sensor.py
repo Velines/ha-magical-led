@@ -26,6 +26,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             MagicalLedReportedTypeSensor(runtime, entry.entry_id, address, name),
             MagicalLedGridSizeSensor(runtime, entry.entry_id, address, name),
             MagicalLedStorageSensor(runtime, entry.entry_id, address, name),
+            MagicalLedScheduleSensor(runtime, entry.entry_id, address, name),
             MagicalLedLastOperationSensor(runtime, entry.entry_id, address, name),
             MagicalLedRSSISensor(runtime, entry.entry_id, address, name),
             MagicalLedReconnectCountSensor(runtime, entry.entry_id, address, name),
@@ -59,6 +60,13 @@ class MagicalLedVersionSensor(MagicalLedDiagnosticSensor):
     @property
     def native_value(self):
         return self.runtime.device_info.version
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "spi_version": self.runtime.device_info.spi_version,
+            "ota_version": self.runtime.device_info.ota_version,
+        }
 
 
 class MagicalLedReportedTypeSensor(MagicalLedDiagnosticSensor):
@@ -123,6 +131,35 @@ class MagicalLedStorageSensor(MagicalLedDiagnosticSensor):
         attrs = asdict(self.runtime.device_info)
         attrs["saved_animations"] = list(self.runtime.animations.keys())
         return attrs
+
+
+class MagicalLedScheduleSensor(MagicalLedDiagnosticSensor):
+    """Controller weekly on/off schedule read from STSC."""
+
+    _attr_name = "Schedule"
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, runtime, entry_id, address, name) -> None:
+        super().__init__(runtime, entry_id, address, name)
+        self._attr_unique_id = f"{entry_id}_schedule"
+
+    @property
+    def native_value(self):
+        sched = self.runtime.device_info.schedule
+        if not sched:
+            return None
+        parts = []
+        on = sched.get("on", {})
+        off = sched.get("off", {})
+        if on.get("enabled"):
+            parts.append(f"on {on.get('time')}")
+        if off.get("enabled"):
+            parts.append(f"off {off.get('time')}")
+        return " / ".join(parts) if parts else "disabled"
+
+    @property
+    def extra_state_attributes(self):
+        return self.runtime.device_info.schedule or {}
 
 
 class MagicalLedLastOperationSensor(MagicalLedDiagnosticSensor):

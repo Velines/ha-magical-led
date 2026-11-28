@@ -4,10 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_RGB_COLOR, ColorMode, LightEntity
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    ATTR_EFFECT,
+    ATTR_RGB_COLOR,
+    ColorMode,
+    LightEntity,
+    LightEntityFeature,
+)
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import CONF_ADDRESS, CONF_NAME
+from .const import APP_EFFECTS, CONF_ADDRESS, CONF_NAME, get_library_effects
 from .entity import MagicalLedEntity
 
 
@@ -31,6 +38,7 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
     _attr_name = None
     _attr_color_mode = ColorMode.RGB
     _attr_supported_color_modes = {ColorMode.RGB}
+    _attr_supported_features = LightEntityFeature.EFFECT
 
     def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:
         super().__init__(runtime, entry_id, address, name)
@@ -49,9 +57,16 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
         return self.runtime.state.rgb
 
     @property
+    def effect_list(self) -> list[str]:
+        return list(APP_EFFECTS.keys()) + get_library_effects()
+
+    @property
+    def effect(self) -> str | None:
+        return self.runtime.state.effect
+
+    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {
-            "effect": self.runtime.state.effect,
             "last_operation": self.runtime.state.last_operation,
             "last_error": self.runtime.state.last_error,
         }
@@ -77,6 +92,18 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         rgb = kwargs.get(ATTR_RGB_COLOR)
+        effect = kwargs.get(ATTR_EFFECT)
+        if effect is not None:
+            if brightness is not None:
+                self.runtime.state.brightness = int(brightness)
+            await self.runtime.manager.async_set_effect(
+                self.runtime.state,
+                effect,
+                app_effects=APP_EFFECTS,
+                library_effects=get_library_effects(),
+            )
+            self.async_write_ha_state()
+            return
         if rgb is not None:
             rgb = tuple(int(c) for c in rgb)
         await self.runtime.manager.async_set_light(
