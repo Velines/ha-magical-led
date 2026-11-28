@@ -5,8 +5,8 @@ class MagicalLedCard extends HTMLElement {
   static getConfigElement() { return document.createElement("magical-led-card-editor"); }
 
   setConfig(config) {
-    if (!config.entity) throw new Error("entity is required");
-    this._config = config;
+    if (!config) throw new Error("Invalid configuration");
+    this._config = { ...config };
     this._render();
   }
 
@@ -137,10 +137,19 @@ class MagicalLedCard extends HTMLElement {
   async _resolveEntry() {
     try {
       const cfg = await this._send("magical_led/config");
-      const entReg = await this._send("config/entity_registry/get", { entity_id: this._config.entity });
-      this._entry = cfg.entries.find((e) => e.entry_id === entReg.config_entry_id) || cfg.entries[0];
+      let configEntryId = null;
+      if (this._config?.entity) {
+        try {
+          const entReg = await this._send("config/entity_registry/get", { entity_id: this._config.entity });
+          configEntryId = entReg?.config_entry_id || null;
+        } catch (_) { /* entity may be orphaned; fall back to first entry */ }
+      }
+      this._entry = (configEntryId && cfg.entries.find((e) => e.entry_id === configEntryId)) || cfg.entries[0];
       if (this._entry) {
         this._info = await this._send("magical_led/device_info", { entry_id: this._entry.entry_id });
+        if (!this._config?.entity && this._info?.entity_id) {
+          this._config = { ...(this._config || {}), entity: this._info.entity_id };
+        }
         this._animations = await this._send("magical_led/animations/list", { entry_id: this._entry.entry_id });
         const w = this._info?.width || 20, h = this._info?.height || 26;
         if (!this._state.frames.length) { this._state.width = w; this._state.height = h; this._state.frames = [this._emptyFrame(w, h)]; }
@@ -311,7 +320,13 @@ class MagicalLedCardEditor extends HTMLElement {
   }
 }
 
-customElements.define(CARD_TAG, MagicalLedCard);
-customElements.define("magical-led-card-editor", MagicalLedCardEditor);
+if (!customElements.get(CARD_TAG)) {
+  customElements.define(CARD_TAG, MagicalLedCard);
+}
+if (!customElements.get("magical-led-card-editor")) {
+  customElements.define("magical-led-card-editor", MagicalLedCardEditor);
+}
 window.customCards = window.customCards || [];
-window.customCards.push({ type: CARD_TAG, name: "Magical LED Animation Card", description: "Graphical 2D frame/animation editor for Magical LED", preview: true });
+if (!window.customCards.some((c) => c.type === CARD_TAG)) {
+  window.customCards.push({ type: CARD_TAG, name: "Magical LED Animation Card", description: "Graphical 2D frame/animation editor for Magical LED", preview: true });
+}

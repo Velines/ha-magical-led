@@ -15,7 +15,7 @@ from .const import DOMAIN, SIGNAL_ANIMATIONS_UPDATED
 
 URL_BASE = "/magical_led_static"
 CARD_URL = f"{URL_BASE}/magical-led-card.js"
-CARD_URL_VERSIONED = f"{CARD_URL}?v=3"
+CARD_URL_VERSIONED = f"{CARD_URL}?v=4"
 
 
 async def _async_register_lovelace_resource(hass: HomeAssistant) -> None:
@@ -23,7 +23,11 @@ async def _async_register_lovelace_resource(hass: HomeAssistant) -> None:
     lovelace_data = hass.data.get("lovelace")
     if not lovelace_data:
         return
-    resources = lovelace_data.get("resources")
+    resources = (
+        lovelace_data.get("resources")
+        if isinstance(lovelace_data, dict)
+        else getattr(lovelace_data, "resources", None)
+    )
     if resources is None or not hasattr(resources, "async_items"):
         return
     with contextlib.suppress(Exception):
