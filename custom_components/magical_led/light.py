@@ -77,6 +77,9 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
         if not last_state:
             return
         state = self.runtime.state
+        if last_state.state == "unavailable" and not state.connected:
+            state.available = False
+            self.runtime.manager._notify()
         if state.is_on is None and last_state.state in ("on", "off"):
             state.is_on = last_state.state == "on"
         if state.brightness is None and last_state.attributes.get(ATTR_BRIGHTNESS) is not None:

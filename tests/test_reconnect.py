@@ -309,3 +309,29 @@ async def test_resend_on_reconnect_diagnostic_switch(
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_restore_unavailable_across_reboot(hass, mock_config_entry, mock_manager) -> None:
+    """Device stays unavailable on reboot if last state was unavailable and probe fails."""
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache
+
+    mock_restore_cache(hass, [State("light.test_led", "unavailable")])
+    mock_manager.async_probe = AsyncMock(side_effect=ConnectionError("offline"))
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.magical_led.manager.MagicalLedManager", return_value=mock_manager),
+        patch(
+            "custom_components.magical_led.MagicalLedAnimationStore.async_load",
+            AsyncMock(return_value={}),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.runtime_data.state.available is False
+    assert hass.states.get("light.test_led").state == "unavailable"
+    assert hass.states.get("binary_sensor.test_led_connected").state == "off"
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
