@@ -726,6 +726,14 @@ class MagicalLedManager:
         state.is_on = on
         self._notify()
 
+    @staticmethod
+    def ha_brightness_to_device(brightness: int | None) -> int | None:
+        """Convert Home Assistant brightness (0..255) to controller scale (1..100)."""
+        if brightness is None:
+            return None
+        clamped = max(0, min(255, int(brightness)))
+        return max(1, min(100, round(clamped * 100 / 255)))
+
     async def async_set_light(
         self,
         state: MagicalLedState,
@@ -746,9 +754,10 @@ class MagicalLedManager:
                 if brightness is not None
                 else (state.brightness if state.brightness is not None else 255)
             )
+            device_brightness = self.ha_brightness_to_device(target_brightness)
 
             async def _op(strip: Strip):
-                await strip.set_color(*target_rgb, brightness=target_brightness)
+                await strip.set_color(*target_rgb, brightness=device_brightness)
 
             await self.async_execute(state, "set_color", _op)
             state.is_on = True
@@ -761,15 +770,16 @@ class MagicalLedManager:
         # Brightness-only change: preserve active effect.
         if brightness is not None:
             target_brightness = int(brightness)
+            device_brightness = self.ha_brightness_to_device(target_brightness)
             effect = state.effect
 
             if effect in APP_EFFECTS and effect != "Off":
                 preset = APP_EFFECTS[effect]
 
                 async def _op(strip: Strip):
-                    await strip.set_effect(preset, brightness=target_brightness, speed=state.speed)
+                    await strip.set_effect(preset, brightness=device_brightness, speed=state.speed)
 
-                await self.async_execute(state, f"brightness {target_brightness}", _op)
+                await self.async_execute(state, f"brightness {device_brightness}%", _op)
                 state.is_on = True
                 state.brightness = target_brightness
                 self._notify()
@@ -781,15 +791,15 @@ class MagicalLedManager:
                 async def _op(strip: Strip):
                     return await strip.play_effect(
                         effect,
-                        brightness=target_brightness,
+                        brightness=device_brightness,
                         delivery="auto",
                         wire_speed=state.wire_speed,
                         direction=state.direction,
                         mapping=self.default_mapping,
-                        persist=state.persist_effect,
+                        persist=False,
                     )
 
-                await self.async_execute(state, f"brightness {target_brightness}", _op)
+                await self.async_execute(state, f"brightness {device_brightness}%", _op)
                 state.is_on = True
                 state.brightness = target_brightness
                 self._notify()
@@ -798,9 +808,9 @@ class MagicalLedManager:
             target_rgb = state.rgb or (255, 255, 255)
 
             async def _op(strip: Strip):
-                await strip.set_color(*target_rgb, brightness=target_brightness)
+                await strip.set_color(*target_rgb, brightness=device_brightness)
 
-            await self.async_execute(state, f"brightness {target_brightness}", _op)
+            await self.async_execute(state, f"brightness {device_brightness}%", _op)
             state.is_on = True
             state.brightness = target_brightness
             state.rgb = target_rgb
@@ -829,16 +839,17 @@ class MagicalLedManager:
         speed = speed if speed is not None else state.speed
         wire_speed = wire_speed if wire_speed is not None else state.wire_speed
         target_persist = state.persist_effect if persist is None else persist
+        device_brightness = self.ha_brightness_to_device(state.brightness)
         if effect_name in app_effects:
             preset = app_effects[effect_name]
 
             async def _op(strip: Strip):
                 if preset == 0:
                     rgb = state.rgb or (255, 255, 255)
-                    bri = state.brightness if state.brightness is not None else 255
+                    bri = device_brightness if device_brightness is not None else 100
                     await strip.set_color(*rgb, brightness=bri)
                 else:
-                    await strip.set_effect(preset, brightness=state.brightness, speed=speed)
+                    await strip.set_effect(preset, brightness=device_brightness, speed=speed)
 
             await self.async_execute(state, f"effect {effect_name}", _op)
             state.is_on = True
@@ -855,7 +866,7 @@ class MagicalLedManager:
             async def _op(strip: Strip):
                 return await strip.play_effect(
                     effect_name,
-                    brightness=state.brightness,
+                    brightness=device_brightness,
                     delivery="auto",
                     wire_speed=wire_speed,
                     direction=state.direction,
@@ -890,13 +901,14 @@ class MagicalLedManager:
             await self.async_set_power(state, False)
             return
 
+        device_brightness = self.ha_brightness_to_device(state.brightness)
         effect = state.effect
         if effect in get_library_effects():
 
             async def _op(strip: Strip):
                 return await strip.play_effect(
                     effect,
-                    brightness=state.brightness,
+                    brightness=device_brightness,
                     delivery="auto",
                     wire_speed=state.wire_speed,
                     direction=state.direction,
@@ -912,7 +924,7 @@ class MagicalLedManager:
             preset = APP_EFFECTS[effect]
 
             async def _op(strip: Strip):
-                await strip.set_effect(preset, brightness=state.brightness, speed=state.speed)
+                await strip.set_effect(preset, brightness=device_brightness, speed=state.speed)
 
             await self.async_execute(state, f"resend {effect}", _op)
             state.is_on = True
@@ -921,9 +933,10 @@ class MagicalLedManager:
 
         rgb = state.rgb or (255, 255, 255)
         brightness = state.brightness if state.brightness is not None else 255
+        dev_bri = self.ha_brightness_to_device(brightness)
 
         async def _op(strip: Strip):
-            await strip.set_color(*rgb, brightness=brightness)
+            await strip.set_color(*rgb, brightness=dev_bri)
 
         await self.async_execute(state, "resend color", _op)
         state.is_on = True

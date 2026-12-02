@@ -125,7 +125,9 @@ class MagicalLedSavedAnimationSelect(MagicalLedEntity, SelectEntity):
         if mapping is not None:
             kwargs["mapping"] = mapping
         if self.runtime.state.brightness is not None:
-            kwargs["brightness"] = self.runtime.state.brightness
+            kwargs["brightness"] = self.runtime.manager.ha_brightness_to_device(
+                self.runtime.state.brightness
+            )
         if self.runtime.state.persist_effect:
             await self.runtime.manager.async_store_animation(
                 self.runtime.state, frames, overwrite=True, **kwargs
