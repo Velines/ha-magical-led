@@ -33,7 +33,7 @@ class MagicalLedState:
     is_on: bool | None = None
     brightness: int | None = None  # 0-255
     rgb: tuple[int, int, int] | None = None
-    speed: int = 128
+    speed: int = 50
     wire_speed: int = 10
     effect: str = "Off"
     last_operation: str = "idle"
@@ -164,6 +164,17 @@ class MagicalLedManager:
         self._reconnect_event.set()
         self.start_reconnect_loop()
 
+    def cancel_debounced(self, *keys: str) -> None:
+        """Cancel pending debounced slider tasks (excluding the currently running task)."""
+        current = asyncio.current_task()
+        target_keys = keys if keys else tuple(self._debounced_tasks.keys())
+        for key in target_keys:
+            task = self._debounced_tasks.get(key)
+            if task is not None and task is not current:
+                self._debounced_tasks.pop(key, None)
+                if not task.done():
+                    task.cancel()
+
     def schedule_debounced(self, key: str, coro_factory) -> asyncio.Task:
         """Debounce rapid slider changes by coalescing calls under the same key."""
         existing = self._debounced_tasks.pop(key, None)
@@ -266,7 +277,7 @@ class MagicalLedManager:
                 await stack.aclose()
 
     def _on_notification(self, _raw: bytes, frame: bytes | None) -> None:
-        """Observe shared FFF0 notifications while connected."""
+        """Observe shared FFF0 notifications while connected (thread-safe)."""
         if frame is None or self.state is None:
             return
         with contextlib.suppress(Exception):
@@ -275,7 +286,10 @@ class MagicalLedManager:
             reported_power = parse_power_notification(frame)
             if reported_power is not None and self.state.is_on != reported_power:
                 self.state.is_on = reported_power
-                self._notify()
+                if self.hass is not None and hasattr(self.hass, "loop"):
+                    self.hass.loop.call_soon_threadsafe(self._notify)
+                else:
+                    self._notify()
 
     async def _drop_client(self) -> None:
         """Disconnect and clear the active BLE client without triggering reconnect."""
@@ -316,6 +330,7 @@ class MagicalLedManager:
         self._cancel_task("_reconnect_task")
         self._cancel_task("_unavailable_task")
         self._cancel_task("_manual_reconnect_task")
+        self.cancel_debounced()
         await self._cancel_live_task()
         self._disconnected_since = None
         await self._drop_client()
@@ -719,6 +734,8 @@ class MagicalLedManager:
                     self._live_task = None
 
     async def async_set_power(self, state: MagicalLedState, on: bool) -> None:
+        self.cancel_debounced()
+
         async def _op(strip: Strip):
             await strip.set_power(on)
 
@@ -748,6 +765,7 @@ class MagicalLedManager:
 
         # Explicit color change always becomes a static color.
         if rgb is not None:
+            self.cancel_debounced("brightness")
             target_rgb = tuple(int(c) for c in rgb)
             target_brightness = (
                 int(brightness)
@@ -836,6 +854,7 @@ class MagicalLedManager:
         wire_speed: int | None = None,
         persist: bool | None = None,
     ) -> None:
+        self.cancel_debounced("brightness")
         speed = speed if speed is not None else state.speed
         wire_speed = wire_speed if wire_speed is not None else state.wire_speed
         target_persist = state.persist_effect if persist is None else persist

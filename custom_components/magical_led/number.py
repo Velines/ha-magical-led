@@ -24,11 +24,11 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
 
 
 class MagicalLedSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
-    """Raw device speed (0-255)."""
+    """App effect speed (1-100, matching the Android app SeekBar range)."""
 
     _attr_name = "Speed"
-    _attr_native_min_value = 0
-    _attr_native_max_value = 255
+    _attr_native_min_value = 1
+    _attr_native_max_value = 100
     _attr_native_step = 1
     _attr_mode = NumberMode.SLIDER
 
@@ -38,14 +38,14 @@ class MagicalLedSpeedNumber(MagicalLedEntity, NumberEntity, RestoreEntity):
 
     @property
     def native_value(self) -> float | None:
-        return float(self.runtime.state.speed)
+        return float(max(1, min(100, self.runtime.state.speed)))
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
         if last and last.state not in (None, "unknown", "unavailable"):
             with contextlib.suppress(ValueError):
-                self.runtime.state.speed = int(float(last.state))
+                self.runtime.state.speed = max(1, min(100, int(float(last.state))))
 
     async def async_set_native_value(self, value: float) -> None:
         speed = int(value)

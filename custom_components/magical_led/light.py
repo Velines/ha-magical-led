@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
@@ -37,7 +37,7 @@ class MagicalLedLight(MagicalLedEntity, LightEntity, RestoreEntity):
 
     _attr_name = None
     _attr_color_mode = ColorMode.RGB
-    _attr_supported_color_modes = {ColorMode.RGB}
+    _attr_supported_color_modes: ClassVar[set[ColorMode]] = {ColorMode.RGB}
     _attr_supported_features = LightEntityFeature.EFFECT
 
     def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:

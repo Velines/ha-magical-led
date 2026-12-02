@@ -232,7 +232,10 @@ def _async_register_services(hass: HomeAssistant) -> None:
             parts = value.strip().split(":")
             if len(parts) < 2:
                 raise HomeAssistantError(f"Expected HH:MM time, got {value!r}")
-            return int(parts[0]), int(parts[1])
+            try:
+                return int(parts[0]), int(parts[1])
+            except ValueError as err:
+                raise HomeAssistantError(f"Invalid HH:MM time: {value!r}") from err
 
         on_enabled = bool(call.data.get("on_enabled", False))
         off_enabled = bool(call.data.get("off_enabled", False))
@@ -240,20 +243,23 @@ def _async_register_services(hass: HomeAssistant) -> None:
         off_hour, off_min = (
             _parse_hhmm(call.data["off_time"]) if call.data.get("off_time") else (0, 0)
         )
-        on_days = (
-            weekday_mask(call.data["on_days"])
-            if call.data.get("on_days") is not None
-            else (0x7F if on_enabled else 0)
-        )
-        off_days = (
-            weekday_mask(call.data["off_days"])
-            if call.data.get("off_days") is not None
-            else (0x7F if off_enabled else 0)
-        )
-        sched = Schedule(
-            on=ScheduleRule(on_enabled, on_days, on_hour, on_min),
-            off=ScheduleRule(off_enabled, off_days, off_hour, off_min),
-        )
+        try:
+            on_days = (
+                weekday_mask(call.data["on_days"])
+                if call.data.get("on_days") is not None
+                else (0x7F if on_enabled else 0)
+            )
+            off_days = (
+                weekday_mask(call.data["off_days"])
+                if call.data.get("off_days") is not None
+                else (0x7F if off_enabled else 0)
+            )
+            sched = Schedule(
+                on=ScheduleRule(on_enabled, on_days, on_hour, on_min),
+                off=ScheduleRule(off_enabled, off_days, off_hour, off_min),
+            )
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
         await runtime.manager.async_set_schedule(
             runtime.state,
             runtime.device_info,
@@ -322,14 +328,19 @@ def _async_register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(f"Unknown saved animation: {name}")
         return anim["frames"]
 
-    def _mapping_from_call(call: ServiceCall):
+    def _mapping_from_call(call: ServiceCall, runtime: Any):
         from .manager import MagicalLedManager
 
+        default = getattr(runtime.manager, "default_mapping", None)
+        if not any(k in call.data for k in (ATTR_TRANSPOSE, ATTR_FLIP_X, ATTR_FLIP_Y)):
+            return default
         return MagicalLedManager.build_mapping(
             {
-                "transpose": call.data.get(ATTR_TRANSPOSE, False),
-                "flip_x": call.data.get(ATTR_FLIP_X, False),
-                "flip_y": call.data.get(ATTR_FLIP_Y, False),
+                "transpose": call.data.get(
+                    ATTR_TRANSPOSE, getattr(default, "transpose", False)
+                ),
+                "flip_x": call.data.get(ATTR_FLIP_X, getattr(default, "flip_x", False)),
+                "flip_y": call.data.get(ATTR_FLIP_Y, getattr(default, "flip_y", False)),
             }
         )
 
@@ -340,7 +351,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
             "fps": call.data.get(ATTR_FPS, 1),
             "repeat": call.data.get(ATTR_REPEAT, 1),
         }
-        mapping = _mapping_from_call(call)
+        mapping = _mapping_from_call(call, runtime)
         if mapping is not None:
             kwargs["mapping"] = mapping
         if ATTR_BRIGHTNESS in call.data and call.data[ATTR_BRIGHTNESS] is not None:
@@ -352,7 +363,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         frames = _frames_from_call(hass, call)
         kwargs = {
             "wire_speed": call.data.get(ATTR_WIRE_SPEED, 10),
-            "mapping": _mapping_from_call(call),
+            "mapping": _mapping_from_call(call, runtime),
         }
         if ATTR_BRIGHTNESS in call.data:
             kwargs["brightness"] = call.data[ATTR_BRIGHTNESS]
@@ -369,7 +380,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         kwargs = {
             "overwrite": True,
             "wire_speed": call.data.get(ATTR_WIRE_SPEED, 10),
-            "mapping": _mapping_from_call(call),
+            "mapping": _mapping_from_call(call, runtime),
         }
         if ATTR_BRIGHTNESS in call.data:
             kwargs["brightness"] = call.data[ATTR_BRIGHTNESS]
@@ -382,7 +393,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
             "direction": call.data.get(ATTR_DIRECTION, "right"),
             "delivery": call.data.get(ATTR_DELIVERY, "auto"),
         }
-        mapping = _mapping_from_call(call)
+        mapping = _mapping_from_call(call, runtime)
         if mapping is not None:
             kwargs["mapping"] = mapping
         if ATTR_BRIGHTNESS in call.data and call.data[ATTR_BRIGHTNESS] is not None:
@@ -405,7 +416,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
             "overwrite": True,
             "direction": call.data.get(ATTR_DIRECTION, "right"),
             "wire_speed": call.data.get(ATTR_WIRE_SPEED, 10),
-            "mapping": _mapping_from_call(call),
+            "mapping": _mapping_from_call(call, runtime),
         }
         if ATTR_BRIGHTNESS in call.data:
             kwargs["brightness"] = call.data[ATTR_BRIGHTNESS]
@@ -413,9 +424,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
         await runtime.manager.async_store_library_effect(runtime.state, call.data["name"], **kwargs)
 
     mapping_schema = {
-        vol.Optional(ATTR_TRANSPOSE, default=False): cv.boolean,
-        vol.Optional(ATTR_FLIP_X, default=False): cv.boolean,
-        vol.Optional(ATTR_FLIP_Y, default=False): cv.boolean,
+        vol.Optional(ATTR_TRANSPOSE): cv.boolean,
+        vol.Optional(ATTR_FLIP_X): cv.boolean,
+        vol.Optional(ATTR_FLIP_Y): cv.boolean,
     }
     target_schema = {
         vol.Optional("entity_id"): cv.entity_ids,

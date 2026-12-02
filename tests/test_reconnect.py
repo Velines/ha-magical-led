@@ -396,3 +396,31 @@ async def test_slider_debouncing_coalesces_rapid_updates() -> None:
     await asyncio.wait_for(done.wait(), timeout=1.0)
     assert applied == [50]
     await manager.async_shutdown()
+
+
+async def test_turn_off_cancels_pending_debounced_brightness() -> None:
+    """Turning off cancels a pending debounced brightness task so it cannot turn the light on."""
+    manager = MagicalLedManager(
+        None, "AA:BB:CC:DD:EE:FF", "Test LED", debounce_seconds=0.05
+    )
+    state = MagicalLedState(is_on=True, available=True, connected=True)
+    manager.state = state
+
+    fake_strip = MagicMock()
+    fake_strip.set_power = AsyncMock()
+    fake_strip.set_color = AsyncMock()
+    manager._ensure_connected = AsyncMock(return_value=fake_strip)
+    manager._client = MagicMock(is_connected=True)
+
+    # Queue a debounced brightness drag, then immediately turn off.
+    manager.schedule_debounced(
+        "brightness",
+        lambda: manager.async_set_light(state, on=True, brightness=128),
+    )
+    await manager.async_set_power(state, False)
+    await asyncio.sleep(0.08)
+
+    fake_strip.set_power.assert_awaited_once_with(False)
+    fake_strip.set_color.assert_not_awaited()
+    assert state.is_on is False
+    await manager.async_shutdown()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from homeassistant.components.select import SelectEntity
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
@@ -201,7 +203,7 @@ class MagicalLedDirectionSelect(MagicalLedEntity, SelectEntity, RestoreEntity):
     _attr_name = "Effect direction"
     _attr_icon = "mdi:swap-horizontal"
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_options = ["right", "left"]
+    _attr_options: ClassVar[list[str]] = ["right", "left"]
 
     def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:
         super().__init__(runtime, entry_id, address, name)
@@ -241,7 +243,7 @@ class MagicalLedControllerAnimationSelect(MagicalLedEntity, SelectEntity):
 
     _attr_name = "Controller animation"
     _attr_icon = "mdi:filmstrip"
-    _attr_options = [f"Animation {i}" for i in range(1, 26)]
+    _attr_options: ClassVar[list[str]] = [f"Animation {i}" for i in range(1, 26)]
 
     def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:
         super().__init__(runtime, entry_id, address, name)
@@ -263,7 +265,7 @@ class MagicalLedControllerImageSelect(MagicalLedEntity, SelectEntity):
 
     _attr_name = "Controller image"
     _attr_icon = "mdi:image"
-    _attr_options = [f"Image {i}" for i in range(1, 26)]
+    _attr_options: ClassVar[list[str]] = [f"Image {i}" for i in range(1, 26)]
 
     def __init__(self, runtime, entry_id: str, address: str, name: str) -> None:
         super().__init__(runtime, entry_id, address, name)
